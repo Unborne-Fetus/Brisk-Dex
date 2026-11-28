@@ -30,7 +30,10 @@ std::string probe(const char *commit) {
     engine_library=dlopen("libbriskgame.so",RTLD_NOW|RTLD_LOCAL);
     if(!engine_library){
       const char *reason=dlerror();
-      return std::string("Android Brisk Emerald game engine is not packaged: ")+(reason?reason:"unknown error");
+      const std::string detail=reason?reason:"unknown error";
+      // A dlopen error can mean a missing dependency, relocation, ABI, or
+      // loader problem even when libbriskgame.so is inside the APK.
+      return std::string("Android Brisk Emerald engine could not load: ")+detail;
     }
   }
   const auto entry=reinterpret_cast<brisk_android_core_entry>(dlsym(engine_library,"brisk_android_core_v1_entry"));

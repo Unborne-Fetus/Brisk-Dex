@@ -29,6 +29,9 @@ Baseline reviewed: [921e85c](https://github.com/Unborne-Fetus/Brisk-Dex/commit/9
 
 ### Android — native engine integration
 
+- Explicitly build and package SDL2 alongside the native engine and JNI transport, enable 16 KiB page-compatible linking, and reject APKs with missing transitive native dependencies, text relocations, incompatible load alignment or missing native entry points before publication. The actual device load still requires runtime verification.
+- Report the true Android dynamic-linker error instead of incorrectly labeling every `dlopen` failure as a missing game package.
+
 - Continued replacing companion-only game packaging with a real ARM64 native Brisk runtime. The source now contains actual game archive compilation and a strict integrated-APK validation path.
 - Ported packed script pointers, field-effect pointers, sound keysplit tables, music jumps and saved Mystery Gift addresses for 64-bit execution.
 - Corrected ARM64 game reset boundaries so native game memory is reset separately from host state.

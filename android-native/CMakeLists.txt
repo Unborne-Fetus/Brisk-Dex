@@ -7,6 +7,8 @@ target_compile_features(briskandroid PRIVATE cxx_std_17)
 target_compile_options(briskandroid PRIVATE -Wall -Wextra -Werror)
 target_include_directories(briskandroid PRIVATE include)
 target_link_libraries(briskandroid PRIVATE dl log)
+# Android 15+ devices may use 16 KiB pages. Keep all load segments compatible.
+target_link_options(briskandroid PRIVATE "-Wl,-z,max-page-size=16384")
 
 # Compile the genuine game ABI adapter for every Android target. This OBJECT
 # library is not itself a runnable game or an installable libbriskgame.so.
@@ -50,7 +52,7 @@ if(BRISK_NATIVE_ANDROID_ARCHIVE)
     set(SDL_SHARED ON CACHE BOOL "" FORCE)
     set(SDL_STATIC OFF CACHE BOOL "" FORCE)
     set(SDL_TEST OFF CACHE BOOL "" FORCE)
-    add_subdirectory("${BRISK_ANDROID_SDL2_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/sdl2" EXCLUDE_FROM_ALL)
+    add_subdirectory("${BRISK_ANDROID_SDL2_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/sdl2")
     if(TARGET SDL2::SDL2)
       set(BRISK_SDL2_TARGET SDL2::SDL2)
     elseif(TARGET SDL2)
@@ -79,6 +81,7 @@ if(BRISK_NATIVE_ANDROID_ARCHIVE)
   set(BRISK_RESET_LAYOUT "${CMAKE_CURRENT_SOURCE_DIR}/game-reset-android.ld")
   set_property(TARGET briskgame APPEND PROPERTY LINK_DEPENDS "${BRISK_RESET_LAYOUT}")
   target_link_options(briskgame PRIVATE
+    "-Wl,-z,max-page-size=16384"
     "-Wl,-T,${BRISK_RESET_LAYOUT}"
     "-Wl,-z,defs"
     "-Wl,--no-undefined"

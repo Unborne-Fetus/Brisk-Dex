@@ -61,6 +61,7 @@ if(archive){
   throw new Error('Android SDL2 was configured without the native Brisk game archive');
 }
 const args=[
+  '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
   '-DBRISK_NATIVE_ANDROID_ARCHIVE='+(archive||''),
   '-DBRISK_ANDROID_SDL2_SOURCE='+(source||''),
   '-DBRISK_ANDROID_SDL2_LIBRARY='+(library||'')
@@ -69,7 +70,7 @@ const marker=/defaultConfig\s*\{/;
 if(!marker.test(gradle))throw new Error('Missing Android defaultConfig');
 gradle=gradle.replace(marker,value=>value+
   (archive?'\n        ndk { abiFilters "arm64-v8a" }':'')+
-  '\n        externalNativeBuild { cmake { arguments '+args+' } }');
+  '\n        externalNativeBuild { cmake { arguments '+args+(archive&&source?'; targets "briskandroid", "briskgame", "SDL2"':archive?'; targets "briskandroid", "briskgame"':'')+' } }');
 await fs.writeFile(gradleFile,gradle);
 
 const manifestFile=path.join(root,'android','app','src','main','AndroidManifest.xml');

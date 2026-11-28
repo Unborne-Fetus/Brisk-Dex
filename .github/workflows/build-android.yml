@@ -263,7 +263,7 @@ jobs:
         shell: bash
         run: |
           pin="$(python3 -c 'import json;print(json.load(open("tools/brisk-native-source.json"))["brisk_commit"])')"
-          python3 tools/inspect_android_apk.py Brisk-Dex-Android.apk --expected-commit "$pin" --require-game --output android-game-status.json
+          python3 tools/inspect_android_apk.py Brisk-Dex-Android.apk --expected-commit "$pin" --require-game --verify-loader --output android-game-status.json
           python3 - <<'PY'
           import json,os
           with open('android-game-status.json') as src:
