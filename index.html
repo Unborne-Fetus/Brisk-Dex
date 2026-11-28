@@ -1007,15 +1007,16 @@ body.native-game-immersive #native-game-screen{box-sizing:border-box!important;w
     <button id="tab-competitive" role="tab" aria-selected="false" aria-controls="competitive-tab-panel">Competitive Sets</button>
     <button id="tab-online" role="tab" aria-selected="false" aria-controls="online-tab-panel">Online Battle</button>
     <button id="tab-trading" role="tab" aria-selected="false" aria-controls="trading-tab-panel">Trading</button>
-    <button id="tab-moves" role="tab" aria-selected="false" aria-controls="moves-tab-panel">Moves</button>
+    <button hidden style="display:none" id="tab-moves" role="tab" aria-selected="false" aria-controls="moves-tab-panel">Moves</button>
     <button id="tab-abilities" role="tab" aria-selected="false" aria-controls="abilities-tab-panel">Abilities</button>
-    <button id="tab-items" role="tab" aria-selected="false" aria-controls="items-tab-panel">Items</button>
+    <button hidden style="display:none" id="tab-items" role="tab" aria-selected="false" aria-controls="items-tab-panel">Items</button>
     <button id="tab-bag" role="tab" aria-selected="false" aria-controls="bag-tab-panel">Bag</button>
     <button id="tab-guide" role="tab" aria-selected="false" aria-controls="guide-tab-panel">Guide</button>
     <button id="tab-changes" role="tab" aria-selected="false" aria-controls="changes-tab-panel">Changes</button>
   </nav>
 
   <div id="save-tab-panel" class="main-tab-panel" role="tabpanel" aria-labelledby="tab-save" style="display:none;">
+    <div class="loader-panel" style="margin-bottom:14px;"><label for="save-source"><strong>Save source</strong></label> <select id="save-source"><option value="manual">Manual save (.sav / .srm)</option><option value="integrated">Integrated Brisk Emerald</option></select> <button id="save-source-open" type="button">Open manual save…</button><p id="save-source-status" role="status"></p></div>
     <div id="native-profile-panel" class="loader-panel" style="display:none;margin-bottom:14px;">
       <label for="native-profile-choice"><strong>Integrated Brisk Emerald save</strong></label>
       <select id="native-profile-choice" aria-label="Select integrated Brisk Emerald save profile">
@@ -1228,7 +1229,7 @@ body.native-game-immersive #native-game-screen{box-sizing:border-box!important;w
 
   <section id="trading-tab-panel" class="main-tab-panel" role="tabpanel" aria-labelledby="tab-trading" style="display:none;">
     <div class="section-heading"><h3>Trading</h3><span class="count">Brisk verified Pokémon only</span></div>
-    <p class="route-intro">Offline Wonder Trade works locally. Online Wonder Box, Link Trade, and GTS use the same relay as Online Battle. Debug-created, hacked, corrupted, or otherwise unverified Pokémon cannot be traded.</p>
+    <p class="route-intro">Offline Wonder Trade works locally. Online Wonder Box and Link Trade use the same relay as Online Battle. Debug-created, hacked, corrupted, or otherwise unverified Pokémon cannot be traded.</p>
     <div class="online-shell">
       <div class="online-card">
         <h4>Trade Pokémon</h4>
@@ -1245,29 +1246,7 @@ body.native-game-immersive #native-game-screen{box-sizing:border-box!important;w
         <div class="online-card"><h4>Offline Wonder Trade</h4><p class="route-intro">Open a Pokémon from your party or PC and choose Wonder Trade. Offline trades use Brisk's bundled eligible species pool and now enforce trusted provenance.</p></div>
         <div class="online-card"><h4>Wonder Box</h4><p class="route-intro">Deposit up to 10 Pokémon. Matches happen independently, like Pokémon HOME's Wonder Box.</p><div class="online-actions"><button class="primary" id="wonderbox-deposit">Deposit selected</button><button id="wonderbox-check">Check / claim matches</button></div><div id="wonderbox-list" class="online-status"></div></div>
         <div class="online-card"><h4>Link Trade</h4><div class="online-form"><label>Room code <input id="linktrade-code" maxlength="6" placeholder="ABC123"></label><div class="online-actions"><button class="primary" id="linktrade-host">Host</button><button id="linktrade-join">Join</button><button id="linktrade-review">Review / check trade</button><button id="linktrade-confirm">Confirm trade</button><button id="linktrade-cancel">Cancel unconfirmed trade</button></div><div id="linktrade-status" class="online-status"></div></div></div>
-        <div class="online-card"><h4>Global Trade System (GTS)</h4>
-          <p class="route-intro">Offer a Pokémon for someone to trade later, or find a Pokémon you want now.</p>
-          <div class="online-actions" role="group" aria-label="GTS mode">
-            <button id="gts-search" class="primary">Find Pokémon</button><button id="gts-offer-mode">Offer Pokémon</button><button id="gts-check">My trades</button>
-          </div>
-          <div id="gts-browse" class="online-form">
-            <label>Find a Pokémon <input id="gts-browse-name" type="search" placeholder="e.g. Pikachu, Alolan Vulpix"></label>
-            <label><input id="gts-match-only" type="checkbox"> Only show trades I can make</label>
-            <div class="online-actions"><button id="gts-reload">Refresh listings</button></div>
-          </div>
-          <div id="gts-offer" class="online-form" hidden>
-            <p class="route-intro">Choose the Pokémon you are offering from the picker above, then choose what you want in return.</p>
-            <label>Search requested Pokémon <input id="gts-species-search" type="search" placeholder="Type a name or form"></label>
-            <label>Pokémon wanted <select id="gts-species"><option value="0">Any Pokémon</option></select></label>
-            <details><summary>Optional requirements</summary>
-              <label>Type <select id="gts-type"><option value="">Any type</option></select></label>
-              <div style="display:flex;gap:8px"><label style="flex:1">Min level <input id="gts-min" type="number" min="1" max="100" value="1"></label><label style="flex:1">Max level <input id="gts-max" type="number" min="1" max="100" value="100"></label></div>
-            </details>
-            <p id="gts-offer-preview" class="route-intro"></p>
-            <div class="online-actions"><button class="primary" id="gts-deposit">Post trade offer</button></div>
-          </div>
-          <div id="gts-list" class="online-status" aria-live="polite">Choose Find Pokémon to browse the relay.</div>
-        </div>
+
       </div>
     </div>
   </section>
@@ -1529,13 +1508,11 @@ body.native-game-immersive #native-game-screen{box-sizing:border-box!important;w
       </details>
 
       <details class="guide-card">
-        <summary>Moves, Abilities &amp; Items</summary>
+        <summary>Abilities</summary>
         <div class="guide-body">
           <p>These tabs are reference dexes built from Brisk Emerald itself.</p>
           <ul>
-            <li><strong>Moves:</strong> descriptions, type, category, battle data, and Pok&eacute;mon that can learn them.</li>
             <li><strong>Abilities:</strong> descriptions and Pok&eacute;mon that can have each ability.</li>
-            <li><strong>Items:</strong> descriptions, locations, and the <strong>#ID</strong> used by Brisk Emerald's debug item selection.</li>
           </ul>
         </div>
       </details>
@@ -1820,6 +1797,7 @@ function recomputeChecksum(save, sectionId){
 /* Logical PokemonStorage offsets map first across save sections 5-13, then,
    in Brisk Emerald's 20-box format, continue through physical sectors 28-31. */
 function writeLogicalPCBytes(save, logicalOffset, bytes){
+  if(save?._nativeReadOnly)throw new Error('Integrated saves are read-only in Dex; no changes were made.');
   var touched = {};
   var remaining = bytes.length;
   var srcPos = 0;
@@ -1859,6 +1837,7 @@ function writeLogicalPCBytes(save, logicalOffset, bytes){
 }
 
 function writePartyBytes(save, offsetInSection1, bytes){
+  if(save?._nativeReadOnly)throw new Error('Integrated saves are read-only in Dex; no changes were made.');
   var view = save._internal.sectionView[1];
   view.set(bytes, offsetInSection1);
 }
@@ -2659,8 +2638,7 @@ async function refreshBattleProfile(startRelay){
   try{
     if(startRelay!==false)await ensureMysteryBattleRelay();
     var data=await battleRequest('/profile?profileToken='+encodeURIComponent(onlineProfileToken()),{method:'GET'});
-    ONLINE_STATE.profile=data.profile||null;ONLINE_STATE.shop=Array.isArray(data.shop)?data.shop:[];
-    try{var lb=await battleRequest('/ranked/leaderboard',{method:'GET'});ONLINE_STATE.leaderboard=Array.isArray(lb.leaders)?lb.leaders:[];}catch(e){}
+    ONLINE_STATE.profile=data.profile||null;ONLINE_STATE.shop=[];
     try{var wl=await battleRequest('/leaderboard',{method:'GET'});ONLINE_STATE.winsLeaderboard=Array.isArray(wl.leaders)?wl.leaders:[];}catch(e){}
     return ONLINE_STATE.profile;
   }finally{ONLINE_STATE.profileLoading=false;}
@@ -3092,6 +3070,7 @@ function markDirty(){if(currentSave?._nativeReadOnly)throw new Error('Integrated
 function clearDirty(){ dirty = false; updateDirtyBanner(); }
 
 async function depositFromBox(boxIndex, slotIndex){
+  if(currentSave?._nativeReadOnly)throw new Error('Integrated saves are read-only in Dex; no changes were made.');
   var mon = currentSave.boxes[boxIndex][slotIndex];
   if (!mon || mon.empty) return;
   await addToStorage(mon);
@@ -3104,6 +3083,7 @@ async function depositFromBox(boxIndex, slotIndex){
 }
 
 async function depositFromParty(partyIndex){
+  if(currentSave?._nativeReadOnly)throw new Error('Integrated saves are read-only in Dex; no changes were made.');
   var mon = currentSave.party[partyIndex];
   if (!mon) return;
   if (currentSave.party.length <= 1) throw new Error('Keep at least one Pokémon in your party.');
@@ -3127,6 +3107,7 @@ async function depositFromParty(partyIndex){
 }
 
 function withdrawToSlot(storageId, boxIndex, slotIndex){
+  if(currentSave?._nativeReadOnly)throw new Error('Integrated saves are read-only in Dex; no changes were made.');
   if (storageLoadError){ showError('External storage could not be loaded. Import an archive before withdrawing Pokémon.'); return false; }
   var target = currentSave.boxes[boxIndex][slotIndex];
   if (target && !target.empty){ showError('That box slot is already occupied.'); return false; }
@@ -3187,16 +3168,17 @@ function saveChangesToFile(){
   }catch(err){showError('Automatic save failed: '+err.message);return false;}
  });return autoSaveQueue;
 }
-async function restoreLastSave(){
+async function restoreLastSave(manualOnly=false){
  try{
   await gameDataReady;await storageReady;
-  if(await refreshNativeProfiles())return;
+  if(!manualOnly&&saveSource==='integrated'&&await refreshNativeProfiles(true))return;
+   chooseSaveSource('manual');
   var saved=IS_ELECTRON&&window.briskDexAPI.loadLastSav?await window.briskDexAPI.loadLastSav():await readSnapshot();
   if(!saved)return;if(saved.error)throw new Error(saved.error);
   var bytes=saved.buffer||saved.bytes;
   if(IS_ANDROID&&saved.uri&&MOBILE_API.readSaveFile){var fresh=await MOBILE_API.readSaveFile(saved.uri);bytes=base64ToBytes(fresh.data);}
   var raw=new Uint8Array(bytes),save=parseSav(raw.buffer);save.filePath=saved.filePath||null;save.uri=saved.uri||null;save.fileExtension=saved.fileExtension||(/\.srm$/i.test(saved.filePath||'')?'srm':'sav');
-  currentSave=save;loadDexStatusOverrides(save);saveSessionId=genId();dirty=false;
+  currentSave=save;loadDexStatusOverrides(save);saveSessionId=genId();dirty=false;chooseSaveSource('manual');rememberManualSave();
   document.getElementById('empty-state').style.display='none';document.getElementById('app-content').style.display='block';renderAll();
  }catch(err){lastSaveRestoreError=err.message;showError('Could not reopen your last save: '+err.message);}
 }
@@ -3212,6 +3194,33 @@ async function exportSaveChangesToFile(){
    ============================================================ */
 var currentSave = null,saveRestoreReady=null,lastSaveRestoreError=null;
 var nativeProfiles=null;
+var saveSource=localStorage.getItem('briskdex-save-source')==='manual'?'manual':'integrated';
+var manualSaveCache=null,manualSession=null,manualTeam=[],sourceBusy=false;
+function syncSaveSource(){
+  document.getElementById('save-source').value=saveSource;
+  document.getElementById('native-profile-panel').style.display=saveSource==='integrated'&&nativeProfiles?.available?'block':'none';
+  document.getElementById('save-source-status').textContent=currentSave?(saveSource==='integrated'?'Integrated slot '+(currentSave.nativeSlot+1)+' (saved snapshot)':'Manual save · '+currentSave.trainer.name):'No save loaded for this source.';
+}
+function chooseSaveSource(source){saveSource=source;localStorage.setItem('briskdex-save-source',source);syncSaveSource();}
+function rememberManualSave(){if(currentSave&&!currentSave._nativeReadOnly){manualSaveCache=currentSave;manualSession=saveSessionId;manualTeam=ONLINE_STATE.selectedTeamKeys.slice();}}
+function showNoSourceSave(){currentSave=null;dirty=false;BAG_ITEMS={};document.getElementById('app-content').style.display='none';document.getElementById('empty-state').style.display='block';renderBag();renderStoragePanel();renderPokedex();syncSaveSource();}
+async function switchSaveSource(source){
+  if(sourceBusy||source===saveSource&&currentSave){syncSaveSource();return;}
+  sourceBusy=true;document.getElementById('save-source').disabled=true;
+  try{
+    await gameDataReady;await storageReady;await autoSaveQueue;
+    if(currentSave&&!currentSave._nativeReadOnly){if(dirty&&!await saveChangesToFile())throw Error('Save the manual changes before switching.');if(dirty)throw Error('Manual changes are still pending.');rememberManualSave();}
+    if(currentSave?._nativeReadOnly)localStorage.setItem('brisk-native-team-'+currentSave.nativeSlot,JSON.stringify(ONLINE_STATE.selectedTeamKeys));
+    if(source==='integrated'){
+      if(!await refreshNativeProfiles(true))throw Error('No readable integrated save yet. Save in the game first.');
+    }else{
+      if(manualSaveCache){currentSave=manualSaveCache;saveSessionId=manualSession;ONLINE_STATE.selectedTeamKeys=manualTeam.slice();dirty=false;loadDexStatusOverrides(currentSave);document.getElementById('empty-state').style.display='none';document.getElementById('app-content').style.display='block';chooseSaveSource('manual');renderAll();}
+      else{chooseSaveSource('manual');showNoSourceSave();await restoreLastSave(true);}
+    }
+  }catch(e){showError(e.message);}finally{sourceBusy=false;document.getElementById('save-source').disabled=false;syncSaveSource();}
+}
+document.getElementById('save-source').addEventListener('change',e=>switchSaveSource(e.target.value));
+document.getElementById('save-source-open').addEventListener('click',()=>document.getElementById('btn-load-sav').click());
 var nativeActiveSlot=Number(localStorage.getItem('brisk-native-dex-slot')||0)===1?1:0;
 function loadNativeProfile(slot){
   if(!nativeProfiles?.available)return false;
@@ -3223,7 +3232,7 @@ function loadNativeProfile(slot){
   var bytes=new Uint8Array(profile.virtualSave);
   var save=parseSav(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
   save._nativeReadOnly=true;save.nativeSlot=slot;save.filePath=null;
-  currentSave=save;lastSaveRestoreError=null;nativeActiveSlot=slot;
+  currentSave=save;lastSaveRestoreError=null;nativeActiveSlot=slot;chooseSaveSource('integrated');
   localStorage.setItem('brisk-native-dex-slot',String(slot));
   if(ONLINE_STATE){
     try{const keys=JSON.parse(localStorage.getItem('brisk-native-team-'+slot)||'[]');ONLINE_STATE.selectedTeamKeys=Array.isArray(keys)?keys.slice(0,6):[];}
@@ -3241,7 +3250,7 @@ function loadNativeProfile(slot){
   document.getElementById('native-profile-status').textContent='Slot '+(slot+1)+' — '+save.trainer.name+' · Difficulty: '+difficulty+' · Randomizer: '+(randomized?'On':'Off')+' · Read-only saved-game snapshot';
   renderAll();return true;
 }
-async function refreshNativeProfiles(){
+async function refreshNativeProfiles(explicit=false){
   if(!window.briskDexAPI?.getNativeGameProfiles)return false;
   const state=await window.briskDexAPI.getNativeGameProfiles();
   const panel=document.getElementById('native-profile-panel');
@@ -3249,7 +3258,7 @@ async function refreshNativeProfiles(){
     if(state?.error||state?.reason)document.getElementById('native-profile-status').textContent=state.error||state.reason;
     return false;
   }
-  nativeProfiles=state;panel.style.display='block';
+  nativeProfiles=state;panel.style.display=saveSource==='integrated'?'block':'none';
   const picker=document.getElementById('native-profile-choice');
   for(let i=0;i<2;i++){
     const profile=state.profiles[i];
@@ -3262,16 +3271,17 @@ async function refreshNativeProfiles(){
     document.getElementById('native-profile-status').textContent='Neither integrated save slot has been saved yet.';
     return false;
   }
-  try{return loadNativeProfile(wanted);}catch(e){
+  if(!explicit&&saveSource!=='integrated')return false;
+   try{return loadNativeProfile(wanted);}catch(e){
     document.getElementById('native-profile-status').textContent='Could not decode the integrated save: '+e.message;
     return false;
   }
 }
 document.getElementById('native-profile-choice').addEventListener('change',event=>{
-  try{loadNativeProfile(Number(event.target.value));}catch(e){showError(e.message);}
+  try{if(saveSource==='integrated')loadNativeProfile(Number(event.target.value));}catch(e){showError(e.message);}
 });
 document.getElementById('native-profile-refresh').addEventListener('click',()=>{
-  refreshNativeProfiles().catch(e=>showError(e.message));
+  if(saveSource==='integrated')refreshNativeProfiles(true).catch(e=>showError(e.message));
 });
 
 
@@ -3319,6 +3329,7 @@ function wireStoragePokemonDrag(node, storageId){
   });
 }
 function moveBoxPokemon(fromBox,fromSlot,toBox,toSlot){
+  if(currentSave?._nativeReadOnly)throw new Error('Integrated saves are read-only in Dex; no changes were made.');
   if(!currentSave || (fromBox===toBox && fromSlot===toSlot)) return false;
   var source=currentSave.boxes[fromBox]&&currentSave.boxes[fromBox][fromSlot];
   if(!source || source.empty) return false;
@@ -3971,11 +3982,12 @@ function importExternalStorageFile(file){
 }
 
 function renderAll(){
+  syncSaveSource();
   BAG_ITEMS=currentSave.bag;
   renderBag();
   renderTrainerCard(currentSave);
   renderParty(currentSave);
-  activeBoxIndex = Math.min(activeBoxIndex, 13);
+  activeBoxIndex = Math.min(activeBoxIndex, Math.max(0,currentSave.boxes.length-1));
   renderBoxTabs(currentSave);
   renderBoxGrid(currentSave);
   renderStoragePanel();
@@ -5244,6 +5256,7 @@ function openItemTransferDialog(id,from,to,available){
  cancel.onclick=function(){root.innerHTML='';};confirm.onclick=function(){var qty=Number(input.value);if(!Number.isInteger(qty)||qty<1||qty>available){input.reportValidity();return;}root.innerHTML='';moveItemStack(id,from,to,qty);};actions.appendChild(cancel);actions.appendChild(confirm);dialog.appendChild(actions);backdrop.appendChild(dialog);root.appendChild(backdrop);input.focus();input.select();
 }
 function moveItemStack(id,from,to,requestedQty){
+  if(currentSave?._nativeReadOnly){showError('Integrated saves are read-only in Dex; no changes were made.');return;}
   id=String(id);
   if(bagItemCategory(id)==='key'){showError('Key items stay in the game Bag and cannot be transferred.');return;}
   if(!currentSave){showError('Load a save before transferring items.');return;}
@@ -6414,40 +6427,15 @@ function renderOnlineBattle(){
 
     shell.appendChild(teamCard);
     var progressionCard=el('section',{class:'online-card battle-progression-card',style:'grid-column:1 / -1;'});
-    progressionCard.appendChild(el('h4',{text:'Wins · Ranked · Shop'}));
+    progressionCard.appendChild(el('h4',{text:'Battle statistics'}));
     if(!ONLINE_STATE.profile){
-      progressionCard.appendChild(el('div',{class:'dex-muted',text:ONLINE_STATE.profileLoading?'Loading battle profile…':'Load your persistent battle profile to see Wins, rating, and shop unlocks.'}));
+      progressionCard.appendChild(el('div',{class:'dex-muted',text:ONLINE_STATE.profileLoading?'Loading battle profile…':'Load your persistent battle profile to see your wins and streaks.'}));
       var loadProfile=el('button',{class:'primary',text:'Load Battle Profile'});loadProfile.disabled=ONLINE_STATE.profileLoading;
       loadProfile.addEventListener('click',async function(){try{await refreshBattleProfile(true);renderOnlineBattle();}catch(err){showError('Battle profile: '+err.message);}});progressionCard.appendChild(loadProfile);
     }else{
       var p=ONLINE_STATE.profile,stats=el('div',{class:'battle-profile-stats'});
-      [['Wins',p.wins],['Win Streak',p.winStreak||0],['Best Streak',p.bestWinStreak||0],['Lifetime Wins',p.lifetimeWins],['Rating',p.rating],['Ranked',p.rankedWins+'–'+p.rankedLosses]].forEach(function(row){var box=el('div',{class:'battle-profile-stat'});box.appendChild(el('span',{text:row[0]}));box.appendChild(el('strong',{text:String(row[1])}));stats.appendChild(box);});
+      [['Wins',p.wins],['Win Streak',p.winStreak||0],['Best Streak',p.bestWinStreak||0],['Lifetime Wins',p.lifetimeWins]].forEach(function(row){var box=el('div',{class:'battle-profile-stat'});box.appendChild(el('span',{text:row[0]}));box.appendChild(el('strong',{text:String(row[1])}));stats.appendChild(box);});
       progressionCard.appendChild(stats);
-      var ranked=el('div',{class:'ranked-panel'});ranked.appendChild(el('h5',{text:'Ranked 6v6'}));
-      if(ONLINE_STATE.rankedTicket){
-        var rmode=ONLINE_STATE.rankedMode==='doubles'?'Doubles':ONLINE_STATE.rankedMode==='mystery'?'Mystery':'Singles',rs=ONLINE_STATE.rankedStatus||{};
-        ranked.appendChild(el('div',{class:'mystery-searching',text:'Searching Ranked '+rmode+' near rating '+p.rating+' · ±'+(rs.searchRange||75)+' · '+Math.floor((Date.now()-ONLINE_STATE.rankedStartedAt)/1000)+'s'}));
-        var cancelRanked=el('button',{class:'ghost',text:'Cancel Ranked Search'});cancelRanked.addEventListener('click',cancelRankedBattle);ranked.appendChild(cancelRanked);
-      }else{
-        [['singles','Singles','Standard 6v6 singles with team preview.'],['doubles','Doubles','6v6 doubles with two active Pokémon per side.'],['mystery','Mystery','6v6 singles; the opponent team stays hidden during lead selection.']].forEach(function(row){
-          var rankedBtn=el('button',{class:'mystery-mode'});
-          rankedBtn.appendChild(el('strong',{text:row[1]}));rankedBtn.appendChild(el('small',{text:row[2]}));
-          rankedBtn.addEventListener('click',function(){startRankedBattle(row[0]);});ranked.appendChild(rankedBtn);
-        });
-      }
-      progressionCard.appendChild(ranked);
-      var shop=el('div',{class:'wins-shop-grid'});
-      (ONLINE_STATE.shop||[]).forEach(function(item){
-        var owned=(p.purchases||[]).includes(item.id),equipped=p.equipped&&p.equipped[item.kind]===item.value,card=el('div',{class:'wins-shop-item'}),isGacha=item.kind==='gacha';
-        card.appendChild(el('strong',{text:item.name}));card.appendChild(el('small',{text:(item.description?item.description+' · ':'')+item.price+' Wins · '+(isGacha?'repeatable reward':item.kind)}));
-        var btn=el('button',{class:equipped?'ghost':owned&&!isGacha?'primary':'',text:isGacha?'Pull · '+item.price:equipped?'Equipped':owned?'Equip':'Buy · '+item.price});
-        btn.disabled=equipped||p.wins<item.price&&(!owned||isGacha);btn.addEventListener('click',function(){isGacha?pullWinShopGacha(item.id):owned?equipWinShopItem(item.id):purchaseWinShopItem(item.id);});card.appendChild(btn);shop.appendChild(card);
-      });
-      progressionCard.appendChild(shop);
-      if((p.gachaPokemon||[]).length){
-        var collection=el('div',{class:'ranked-leaderboard'});collection.appendChild(el('h5',{text:'Wins Gacha Collection'}));
-        p.gachaPokemon.slice().reverse().slice(0,12).forEach(function(mon){collection.appendChild(el('div',{class:'ranked-leader-row',text:(mon.shiny?'★ Shiny ':'')+(mon.name||speciesName(mon.species))+' · '+(mon.tier==='premium'?'Premium':'Standard')}));});progressionCard.appendChild(collection);
-      }
       if((ONLINE_STATE.winsLeaderboard||[]).length){
         var publicLeaders=el('div',{class:'ranked-leaderboard'});publicLeaders.appendChild(el('h5',{text:'Public Wins Leaderboard'}));
         ONLINE_STATE.winsLeaderboard.slice(0,25).forEach(function(row){
@@ -6455,10 +6443,7 @@ function renderOnlineBattle(){
           publicLeaders.appendChild(el('div',{class:'ranked-leader-row',text:'#'+row.rank+' · '+row.name+' · '+row.wins+' wins · '+row.record+' · '+ratio+' W/L · Streak '+(row.winStreak||0)+' · Best '+(row.bestWinStreak||0)}));
         });progressionCard.appendChild(publicLeaders);
       }
-      if((ONLINE_STATE.leaderboard||[]).length){
-        var leaders=el('div',{class:'ranked-leaderboard'});leaders.appendChild(el('h5',{text:'Ranked Rating Leaderboard'}));
-        ONLINE_STATE.leaderboard.slice(0,10).forEach(function(row){leaders.appendChild(el('div',{class:'ranked-leader-row',text:'#'+row.rank+' · '+row.name+' · '+row.rating+' · '+row.rankedWins+'–'+row.rankedLosses+' · Streak '+(row.winStreak||0)+' · Best '+(row.bestWinStreak||0)}));});progressionCard.appendChild(leaders);
-      }
+
     }
     shell.appendChild(progressionCard);
     var mysteryCard=el('section',{class:'online-card',style:'grid-column:1 / -1;'});
@@ -6919,6 +6904,7 @@ document.querySelectorAll('#native-touch-keys [data-native-key]').forEach(btn=>{
 });
 
 function setMainTab(tabName){
+  if(tabName==='moves'||tabName==='items')tabName='dex';
   currentMainTab = tabName;
   var game = tabName === 'game';
   document.getElementById('game-tab-panel').style.display = game ? 'block' : 'none';
@@ -6995,7 +6981,7 @@ function handleSavFile(file){
       var save = parseSav(e.target.result);
       var extMatch = String(file && file.name || '').match(/\.(sav|srm)$/i);
       save.fileExtension = extMatch ? extMatch[1].toLowerCase() : 'sav';
-      currentSave = save;lastSaveRestoreError=null;
+      currentSave = save;lastSaveRestoreError=null;chooseSaveSource('manual');ONLINE_STATE.selectedTeamKeys=[];
       storeSnapshot(save).catch(function(e){showError('Could not remember this save: '+e.message);});
       loadDexStatusOverrides(save);
       saveSessionId = genId();
@@ -7022,7 +7008,7 @@ async function handleSavFromAndroid(){
     var extMatch = String(result.name || '').match(/\.(sav|srm)$/i);
     save.fileExtension = extMatch ? extMatch[1].toLowerCase() : 'sav';
     save.uri=result.uri||null;
-    currentSave = save;lastSaveRestoreError=null;
+    currentSave = save;lastSaveRestoreError=null;chooseSaveSource('manual');ONLINE_STATE.selectedTeamKeys=[];
     await storeSnapshot(save);
     loadDexStatusOverrides(save);
     saveSessionId = genId();
@@ -7047,7 +7033,7 @@ async function handleSavFromElectron(){
     save.filePath = result.filePath;
     var extMatch = String(result.filePath || '').match(/\.(sav|srm)$/i);
     save.fileExtension = extMatch ? extMatch[1].toLowerCase() : 'sav';
-    currentSave = save;lastSaveRestoreError=null;
+    currentSave = save;lastSaveRestoreError=null;chooseSaveSource('manual');ONLINE_STATE.selectedTeamKeys=[];
     await storeSnapshot(save);
     loadDexStatusOverrides(save);
     saveSessionId = genId();
@@ -7128,8 +7114,7 @@ function renderTrading(){
   if(!cands.length)select.innerHTML='<option value="">No verified boxed/storage Pokémon</option>';
   var pending=pendingLinkTrade();
   if(pending)document.getElementById('linktrade-code').value=pending.code;
-  renderGtsSpecies();
-  renderGtsOfferPreview();
+
 }
 function selectedTradeCandidate(){
   var key=document.getElementById('trade-mon').value;
@@ -7526,15 +7511,6 @@ document.getElementById('wonderbox-check').addEventListener('click',checkWonderB
 document.getElementById('linktrade-host').addEventListener('click',hostLinkTrade);
 document.getElementById('linktrade-join').addEventListener('click',joinLinkTrade);
 document.getElementById('linktrade-confirm').addEventListener('click',confirmLinkTrade);
-document.getElementById('gts-deposit').addEventListener('click',gtsDeposit);
-document.getElementById('gts-search').addEventListener('click',gtsSearch);
-document.getElementById('gts-check').addEventListener('click',gtsCheckMine);
-document.getElementById('gts-reload').addEventListener('click',gtsSearch);
-document.getElementById('gts-offer-mode').addEventListener('click',function(){setGtsMode('offer');gtsMessage('Choose what you want and post your offer.');renderTrading();});
-document.getElementById('gts-species-search').addEventListener('input',function(){renderGtsSpecies();renderGtsOfferPreview();});
-['trade-mon','gts-species','gts-type','gts-min','gts-max'].forEach(function(id){document.getElementById(id).addEventListener('change',renderGtsOfferPreview);});
-document.getElementById('gts-browse-name').addEventListener('input',renderGtsListings);
-document.getElementById('gts-match-only').addEventListener('change',renderGtsListings);
 
 /* ============================================================
    Wiring
@@ -7700,6 +7676,7 @@ function readSaveBag(view,key){
   return result;
 }
 function writeSaveBag(items){
+  if(currentSave?._nativeReadOnly){showError('Integrated saves are read-only in Dex; no changes were made.');return false;}
   var view=currentSave._internal.sectionView[1],dv=new DataView(view.buffer,view.byteOffset,view.length),plans=[];
   for(var p of BAG_POCKETS){
     var ids=Object.keys(items).filter(function(id){var c=bagItemCategory(id);return (p.category==='other'?!['key','balls','tms','berries'].includes(c):c===p.category)&&items[id]>0;});
@@ -7738,6 +7715,7 @@ if(ONLINE_STATE.roomCode&&ONLINE_STATE.playerId){
 updateDataStatus();
 var gameDataReady = loadBundledGameData();
 storageReady = loadExternalStorage();
+syncSaveSource();
 saveRestoreReady=restoreLastSave();
 setMainTab('game');
 
