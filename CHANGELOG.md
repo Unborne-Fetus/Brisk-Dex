@@ -10,6 +10,8 @@ This file summarizes player-facing changes and significant engineering updates t
 
 ### Save source and navigation
 
+- Fixed party count reading to use the game's one-byte count instead of padding, validate party Pokémon checksums and level/HP, and safely recover a uniquely identified shifted party as read-only. Invalid party bytes no longer appear as fabricated Pokémon. Corrected the trainer card PC capacity to reflect actual box count.
+
 - Added a persistent Manual / Integrated Brisk Emerald save selector in Pokémon & Storage. Switching saves preserves the manual session and team selection, flushes pending manual changes, and prevents integrated game shutdown from replacing the selected manual save.
 - Removed Ranked, the Wins Shop, GTS browsing and offering, and the Moves and Items navigation tabs. Existing GTS reservations are retained for recovery only; casual battles, Link Trade and Wonder Box remain.
 - Prevented read-only integrated profile operations from mutating the companion archive or the synthetic save projection. Expandable external storage is still companion-only; true in-game overflow requires a native engine storage implementation.

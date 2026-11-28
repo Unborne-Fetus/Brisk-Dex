@@ -1839,6 +1839,7 @@ function writeLogicalPCBytes(save, logicalOffset, bytes){
 
 function writePartyBytes(save, offsetInSection1, bytes){
   if(save?._nativeReadOnly)throw new Error('Integrated saves are read-only in Dex; no changes were made.');
+  if(!save?._internal?.partyLayout?.verified)throw new Error('Party layout is not verified for writing.');
   var view = save._internal.sectionView[1];
   view.set(bytes, offsetInSection1);
 }
@@ -1853,6 +1854,47 @@ function base64ToBytes(b64){
   var arr = new Uint8Array(bin.length);
   for (var i=0;i<bin.length;i++) arr[i] = bin.charCodeAt(i);
   return arr;
+}
+
+/* SaveBlock1::playerPartyCount is u8, not u32; the next three bytes
+   are padding. Never turn an invalid count into six fabricated Pokémon.
+   A displaced layout is accepted for display only when every occupied
+   record independently passes its encrypted BoxPokemon checksum and
+   the party-only level/HP fields are plausible. */
+function readPartyLayout(section){
+  var expected=0x238, stride=100;
+  function candidate(offset){
+    if(offset<4||offset+stride*6>section.length)return null;
+    var count=section[offset-4];
+    if(count<1||count>6)return null;
+    var party=[];
+    for(var i=0;i<count;i++){
+      var rec=section.subarray(offset+i*stride,offset+(i+1)*stride);
+      var mon=decodePokemon(rec,true);
+      if(!mon||mon.empty||!mon.checksumValid||!mon.species||!(rec[0x13]&2)||
+         mon.level<1||mon.level>100||!mon.maxHP||mon.maxHP>16383||mon.currentHP>mon.maxHP)return null;
+      party.push(mon);
+    }
+    // Unused slots may retain stale data. Do not read them as party members.
+    return {offset:offset,party:party,verified:offset===expected};
+  }
+  var normal=candidate(expected);
+  if(normal)return normal;
+  var matches=[];
+  for(var offset=0x38;offset<=0x800;offset+=4){
+    if(offset===expected)continue;
+    var match=candidate(offset);
+    if(match)matches.push(match);
+  }
+  // Multiple matches can be legitimate saved copies (e.g. facilities);
+  // never choose between them based on guessed position or party size.
+  if(matches.length===1)return matches[0];
+  if(!matches.length&&section[expected-4]===0){
+    var blank=true;
+    for(var i=expected;i<expected+stride*6;i++)if(section[i]!==0){blank=false;break;}
+    if(blank)return {offset:expected,party:[],verified:true};
+  }
+  return {offset:null,party:[],verified:false};
 }
 
 function parseSav(arrayBuffer){
@@ -1884,17 +1926,9 @@ function parseSav(arrayBuffer){
   var trainer = parseTrainer(v0, s0);
   var securityKey = u32(v0, 0x00AC);
 
-  var teamSize = u32(v1, 0x0234);
-  if (teamSize > 6) teamSize = 6;
-  var party = [];
-  for (var i=0;i<teamSize;i++){
-    var off = 0x0238 + i*100;
-    var slice = s1.subarray(off, off+100);
-    var mon = decodePokemon(slice, true);
-    if (mon) party.push(mon);
-  }
-
-  var moneyRaw = u32(v1, 0x0490);
+  var partyLayout=readPartyLayout(s1),party=partyLayout.party;
+  var moneyOffset=partyLayout.offset===null?0x490:partyLayout.offset+600;
+  var moneyRaw = u32(v1, moneyOffset);
   var money = moneyRaw ^ securityKey;
 
   // PC storage. Legacy saves use 14 boxes in sections 5-13. Brisk Emerald's
@@ -1985,6 +2019,7 @@ function parseSav(arrayBuffer){
     filePath: null,
     _internal: {
       rawBytes: bytes,
+      partyLayout: partyLayout,
       sectionView: block.sections,
       sectionFileOffset: block.fileOffsets,
       saveIndex: block.saveIndex,
@@ -3085,6 +3120,7 @@ async function depositFromBox(boxIndex, slotIndex){
 
 async function depositFromParty(partyIndex){
   if(currentSave?._nativeReadOnly)throw new Error('Integrated saves are read-only in Dex; no changes were made.');
+  if(!currentSave?._internal?.partyLayout?.verified)throw new Error('Party layout is not verified for writing.');
   var mon = currentSave.party[partyIndex];
   if (!mon) return;
   if (currentSave.party.length <= 1) throw new Error('Keep at least one Pokémon in your party.');
@@ -3100,7 +3136,7 @@ async function depositFromParty(partyIndex){
   }
   var view1 = currentSave._internal.sectionView[1];
   var dv1 = new DataView(view1.buffer, view1.byteOffset, view1.length);
-  dv1.setUint32(0x0234, newParty.length, true);
+  dv1.setUint8(0x0234, newParty.length);
   recomputeChecksum(currentSave, 1);
   currentSave.party = newParty;
   markDirty();
@@ -3492,7 +3528,7 @@ function renderTrainerCard(save){
     statBlock('Money', formatMoney(save.money)),
     statBlock('Play Time', formatPlaytime(t)),
     statBlock('Party', save.party.length + ' / 6'),
-    statBlock('Boxed', countBoxed(save) + ' / 420')
+    statBlock('Boxed', countBoxed(save) + ' / '+(save.boxes.length*BOX_SLOTS))
   ]);
   c.appendChild(idBlock);
   c.appendChild(stats);
@@ -3569,7 +3605,12 @@ function renderPartyCard(mon, partyIndex){
 function renderParty(save){
   var grid = document.getElementById('party-grid');
   grid.innerHTML = '';
-  document.getElementById('party-count').textContent = save.party.length + ' of 6';
+  var layout=save._internal.partyLayout;
+  document.getElementById('party-count').textContent = layout.offset===null?'Unable to verify':save.party.length + ' of 6';
+  if(!layout.verified){
+    grid.appendChild(el('div',{class:'notice-banner',text:layout.offset===null?'Party layout could not be verified. PC boxes are still available; party data has not been changed.':'Party recovered at save offset 0x'+layout.offset.toString(16)+'. Party editing is disabled until this layout is confirmed.'}));
+    if(layout.offset===null)return;
+  }
   if (save.party.length === 0){
     grid.appendChild(el('div', {class:'notice-banner', text:'No Pokémon currently in the party.'}));
     return;
@@ -7685,6 +7726,7 @@ function readSaveBag(view,key){
   return result;
 }
 function writeSaveBag(items){
+  if(!currentSave?._internal?.partyLayout?.verified){showError('Save layout is not verified for Bag editing.');return false;}
   if(currentSave?._nativeReadOnly){showError('Integrated saves are read-only in Dex; no changes were made.');return false;}
   var view=currentSave._internal.sectionView[1],dv=new DataView(view.buffer,view.byteOffset,view.length),plans=[];
   for(var p of BAG_POCKETS){
