@@ -1246,6 +1246,7 @@ body.native-game-immersive #native-game-screen{box-sizing:border-box!important;w
         <div class="online-card"><h4>Offline Wonder Trade</h4><p class="route-intro">Open a Pokémon from your party or PC and choose Wonder Trade. Offline trades use Brisk's bundled eligible species pool and now enforce trusted provenance.</p></div>
         <div class="online-card"><h4>Wonder Box</h4><p class="route-intro">Deposit up to 10 Pokémon. Matches happen independently, like Pokémon HOME's Wonder Box.</p><div class="online-actions"><button class="primary" id="wonderbox-deposit">Deposit selected</button><button id="wonderbox-check">Check / claim matches</button></div><div id="wonderbox-list" class="online-status"></div></div>
         <div class="online-card"><h4>Link Trade</h4><div class="online-form"><label>Room code <input id="linktrade-code" maxlength="6" placeholder="ABC123"></label><div class="online-actions"><button class="primary" id="linktrade-host">Host</button><button id="linktrade-join">Join</button><button id="linktrade-review">Review / check trade</button><button id="linktrade-confirm">Confirm trade</button><button id="linktrade-cancel">Cancel unconfirmed trade</button></div><div id="linktrade-status" class="online-status"></div></div></div>
+        <div class="online-card" id="legacy-trade-recovery" hidden style="display:none"><h4>Recover previous trade</h4><p class="route-intro">An unfinished trade from an older release is still recorded. Resolve or cancel it before reusing the reserved Pokémon. No new offers can be created.</p><button id="legacy-trade-check" type="button">Check previous trade</button><div id="gts-list" class="online-status" aria-live="polite"></div></div>
 
       </div>
     </div>
@@ -3203,7 +3204,7 @@ function syncSaveSource(){
 }
 function chooseSaveSource(source){saveSource=source;localStorage.setItem('briskdex-save-source',source);syncSaveSource();}
 function rememberManualSave(){if(currentSave&&!currentSave._nativeReadOnly){manualSaveCache=currentSave;manualSession=saveSessionId;manualTeam=ONLINE_STATE.selectedTeamKeys.slice();}}
-function showNoSourceSave(){currentSave=null;dirty=false;BAG_ITEMS={};document.getElementById('app-content').style.display='none';document.getElementById('empty-state').style.display='block';renderBag();renderStoragePanel();renderPokedex();syncSaveSource();}
+function showNoSourceSave(){currentSave=null;dirty=false;BAG_ITEMS={};ONLINE_STATE.selectedTeamKeys=[];loadDexStatusOverrides(null);document.getElementById('app-content').style.display='none';document.getElementById('empty-state').style.display='block';renderBag();renderStoragePanel();renderPokedex();syncSaveSource();}
 async function switchSaveSource(source){
   if(sourceBusy||source===saveSource&&currentSave){syncSaveSource();return;}
   sourceBusy=true;document.getElementById('save-source').disabled=true;
@@ -3251,6 +3252,7 @@ function loadNativeProfile(slot){
   renderAll();return true;
 }
 async function refreshNativeProfiles(explicit=false){
+  if(!explicit&&(sourceBusy||saveSource!=='integrated'))return false;
   if(!window.briskDexAPI?.getNativeGameProfiles)return false;
   const state=await window.briskDexAPI.getNativeGameProfiles();
   const panel=document.getElementById('native-profile-panel');
@@ -3271,7 +3273,7 @@ async function refreshNativeProfiles(explicit=false){
     document.getElementById('native-profile-status').textContent='Neither integrated save slot has been saved yet.';
     return false;
   }
-  if(!explicit&&saveSource!=='integrated')return false;
+  if(!explicit&&(sourceBusy||saveSource!=='integrated'))return false;
    try{return loadNativeProfile(wanted);}catch(e){
     document.getElementById('native-profile-status').textContent='Could not decode the integrated save: '+e.message;
     return false;
@@ -6973,7 +6975,9 @@ function setMainTab(tabName){
 /* ============================================================
    File loading
    ============================================================ */
-function handleSavFile(file){
+async function handleSavFile(file){
+  if(sourceBusy)return;
+  if(currentSave&&!currentSave._nativeReadOnly&&dirty&&(!await saveChangesToFile()||dirty)){showError('Save current manual changes before opening another file.');return;}
   clearError();
   var reader = new FileReader();
   reader.onload = function(e){
@@ -6998,6 +7002,8 @@ function handleSavFile(file){
 }
 
 async function handleSavFromAndroid(){
+  if(sourceBusy)return;
+  if(currentSave&&!currentSave._nativeReadOnly&&dirty&&(!await saveChangesToFile()||dirty)){showError('Save current manual changes before opening another file.');return;}
   clearError();
   try{
     await gameDataReady;
@@ -7024,6 +7030,8 @@ async function handleSavFromAndroid(){
 }
 
 async function handleSavFromElectron(){
+  if(sourceBusy)return;
+  if(currentSave&&!currentSave._nativeReadOnly&&dirty&&(!await saveChangesToFile()||dirty)){showError('Save current manual changes before opening another file.');return;}
   clearError();
   try{
     await gameDataReady;
@@ -7114,7 +7122,9 @@ function renderTrading(){
   if(!cands.length)select.innerHTML='<option value="">No verified boxed/storage Pokémon</option>';
   var pending=pendingLinkTrade();
   if(pending)document.getElementById('linktrade-code').value=pending.code;
-
+  var legacy=document.getElementById('legacy-trade-recovery');
+  var needsRecovery=!!gtsRead(GTS_TAKE)||Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).some(key=>key&&key.startsWith(GTS_PREFIX));
+  legacy.hidden=!needsRecovery;legacy.style.display=needsRecovery?'block':'none';
 }
 function selectedTradeCandidate(){
   var key=document.getElementById('trade-mon').value;
@@ -7433,9 +7443,7 @@ async function gtsLoadMine(){
   if(gtsRead(GTS_TAKE)){await gtsRecoverTake();return;}
   var local=[];
   for(var i=0;i<localStorage.length;i++){var key=localStorage.key(i);if(key&&key.startsWith(GTS_PREFIX)){var s=gtsRead(key);if(s&&!s.legacy&&s.relay===relay)local.push(s);}}
-  for(var session of local){
-    if(!session.posted){verifyLinkSource(session);await gtsSubmitListing(session);}
-  }
+  // Do not create or re-submit offers after retirement. Only reconcile existing records.
   var d=await gtsGet('/trades/gts/mine'+gtsOwnerQuery(),relay);
   out.replaceChildren();
   for(var x of d.completed){
@@ -7459,7 +7467,7 @@ async function gtsLoadMine(){
   }
   for(var item of d.cancelled||[]){localStorage.removeItem(GTS_PREFIX+item.listingId);}
   for(var item of d.acknowledged||[]){localStorage.removeItem(GTS_PREFIX+item.listingId);}
-  if(!out.childNodes.length)out.textContent='No active or completed trades. Choose Offer Pokémon to post one.';
+  if(!out.childNodes.length)out.textContent='No active or completed trades found on this relay. Any unresolved local reservations have been kept for safety.';
   renderTrading();
 }
 function gtsCheckMine(){setGtsMode('mine');return runGts(gtsLoadMine);}
@@ -7502,6 +7510,7 @@ function gtsSearch(){
     renderGtsListings();
   });
 }
+document.getElementById('legacy-trade-check').addEventListener('click',()=>runGts(gtsLoadMine));
 document.getElementById('trade-refresh').addEventListener('click',renderTrading);
 document.getElementById('trade-connect').addEventListener('click',connectTradeRelay);
 document.getElementById('linktrade-review').addEventListener('click',reviewLinkTrade);

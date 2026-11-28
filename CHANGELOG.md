@@ -6,7 +6,15 @@ This file summarizes player-facing changes and significant engineering updates t
 - [Build and publication status](https://github.com/Unborne-Fetus/Brisk-Dex/actions)
 - [Brisk Emerald's game feature guide](https://github.com/Unborne-Fetus/Pokemon-Brisk-Emerald/blob/master/BRISKFEATURES.md)
 
-## Unreleased — source snapshot, November 26, 2026
+## Unreleased — source snapshot, November 28, 2026
+
+### Save source and navigation
+
+- Added a persistent Manual / Integrated Brisk Emerald save selector in Pokémon & Storage. Switching saves preserves the manual session and team selection, flushes pending manual changes, and prevents integrated game shutdown from replacing the selected manual save.
+- Removed Ranked, the Wins Shop, GTS browsing and offering, and the Moves and Items navigation tabs. Existing GTS reservations are retained for recovery only; casual battles, Link Trade and Wonder Box remain.
+- Prevented read-only integrated profile operations from mutating the companion archive or the synthetic save projection. Expandable external storage is still companion-only; true in-game overflow requires a native engine storage implementation.
+- Corrected the active box clamp to use the actual loaded box count.
+
 
 Baseline reviewed: [921e85c](https://github.com/Unborne-Fetus/Brisk-Dex/commit/921e85ce64141992a5bf82579e9fd7bdda8653bd).
 
