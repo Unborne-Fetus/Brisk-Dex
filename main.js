@@ -312,15 +312,21 @@ ipcMain.handle('native-game-status',async event=>{
 ipcMain.handle('native-game-profiles',async event=>{
   requireMainRenderer(event);
   try{
-    return await getNativeProfiles(app.getPath('userData'),{
-      running:!!(nativeGame?.child||nativeGame?.starting||nativeGame?.stopping||nativeTransferBusy)
-    });
+    if(nativeGame?.child||nativeGame?.starting||nativeGame?.stopping||nativeTransferBusy)return {available:false,reason:'Stop the game before refreshing saves.'};
+    nativeTransferBusy=true;
+    try{return await nativeSaves.getManagedProfiles(app.getPath('userData'));}finally{nativeTransferBusy=false;}
   }catch(error){return {available:false,error:error.message};}
+});
+ipcMain.handle('native-game-select-slot',async(event,slot)=>{
+  requireMainRenderer(event);
+  if(nativeTransferBusy||nativeGame?.child||nativeGame?.starting||nativeGame?.stopping)return {ok:false,error:'Stop the game before switching saves.'};
+  nativeTransferBusy=true;try{return {ok:true,activeSlot:await nativeSaves.selectSlot(app.getPath('userData'),slot)};}catch(error){return {ok:false,error:error.message};}finally{nativeTransferBusy=false;}
 });
 ipcMain.handle('native-game-start',async event=>{
   requireMainRenderer(event);
   if(nativeTransferBusy)return {ok:false,error:'Finish the save backup or restore first.'};
-  return getNativeGame().start();
+  nativeTransferBusy=true;
+  try{const status=await embeddedStatus({resources:nativeResources()});if(status.status==='ready'&&status.profile==='brisk')await nativeSaves.listSlots(app.getPath('userData'));return await getNativeGame().start();}catch(error){return {ok:false,error:error.message};}finally{nativeTransferBusy=false;}
 });
 ipcMain.handle('native-game-stop',event=>{
   requireMainRenderer(event);
@@ -342,11 +348,11 @@ for(const action of ['backup','restore'])ipcMain.handle('native-game-'+action,as
     const userData=app.getPath('userData');
     const filters=[{name:'Brisk native save backup',extensions:['briskbackup']}];
     if(action==='backup'){
-      const backup=await nativeSaves.createBackup(userData,status.profile);
-      const selected=await dialog.showSaveDialog(mainWindow,{title:'Back up both native save profiles',defaultPath:status.profile+'-'+new Date().toISOString().slice(0,10)+'.briskbackup',filters});
+      const backup=status.profile==='brisk'?await nativeSaves.backupSlots(userData):await nativeSaves.createBackup(userData,status.profile);
+      const selected=await dialog.showSaveDialog(mainWindow,{title:'Back up all native save profiles',defaultPath:status.profile+'-'+new Date().toISOString().slice(0,10)+'.briskbackup',filters});
       if(selected.canceled)return {canceled:true};
       await writeFileAtomically(selected.filePath,backup);
-      return {ok:true,message:'Both save profiles and the game clock were backed up.'};
+      return {ok:true,message:'All save profiles and the game clock were backed up.'};
     }
     const selected=await dialog.showOpenDialog(mainWindow,{title:'Restore a native save backup',properties:['openFile'],filters});
     if(selected.canceled)return {canceled:true};
@@ -359,8 +365,8 @@ for(const action of ['backup','restore'])ipcMain.handle('native-game-'+action,as
       if(bytesRead>nativeSaves.MAX_BACKUP_BYTES)throw new Error('The backup is too large.');
       text=bytes.subarray(0,bytesRead).toString('utf8');
     }finally{await file.close();}
-    await nativeSaves.restoreBackup(userData,status.profile,text);
-    return {ok:true,message:'Both save profiles and the game clock were restored. Your previous saves were kept as a recovery copy.'};
+    if(status.profile==='brisk')await nativeSaves.restoreSlots(userData,text);else await nativeSaves.restoreBackup(userData,status.profile,text);
+    return {ok:true,message:'All save profiles and the game clock were restored. Your previous saves were kept as a recovery copy.'};
   }catch(error){return {ok:false,error:error.code==='ENOENT'?'No native save exists yet. Save using the in-game menu first.':error.message};}
   finally{nativeTransferBusy=false;}
 });

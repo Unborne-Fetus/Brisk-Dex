@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('briskDexAPI', {
   getNativeGameStatus:()=>ipcRenderer.invoke('native-game-status'),
   exportNativeDiagnostics:()=>ipcRenderer.invoke('native-game-export-diagnostics'),
   getNativeGameProfiles:()=>ipcRenderer.invoke('native-game-profiles'),
+  selectNativeGameSlot:slot=>ipcRenderer.invoke('native-game-select-slot',slot),
   setNativeFullscreen:enabled=>ipcRenderer.invoke('native-game-fullscreen',enabled),
   onNativeFullscreenChange:callback=>{
     const listener=(_,fullscreen)=>callback(fullscreen);

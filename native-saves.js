@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs/promises'),path=require('node:path');
 const {randomUUID}=require('node:crypto');
-const SAVE_BYTES=131072+28,MAX_BACKUP_BYTES=200000;
+const SAVE_BYTES=131072+28,MAX_BACKUP_BYTES=1000000;
 function crc32(bytes){
   let crc=0xffffffff;
   for(const byte of bytes){crc^=byte;for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}
@@ -57,4 +57,116 @@ async function restoreBackup(userData,profile,text){
     return {previous:moved?previous:null};
   }finally{await fs.rm(staging,{recursive:true,force:true});}
 }
-module.exports={MAX_BACKUP_BYTES,crc32,validateSave,saveDirectory,createBackup,parseBackup,restoreBackup};
+// Five app-managed slots. Pending state journals a complete slot switch.
+const SLOT_COUNT=5;
+const slotsDir=root=>path.join(root,'brisk-game-slots');
+const stateFile=root=>path.join(slotsDir(root),'state.json');
+const slotFile=(root,i,ext)=>path.join(slotsDir(root),'slot-'+(i+1)+'.'+ext);
+const liveFile=(root,ext)=>path.join(saveDirectory(root,'brisk'),'pokeemerald.'+ext);
+const validSlot=i=>Number.isInteger(i)&&i>=0&&i<SLOT_COUNT;
+async function optional(file){try{return await fs.readFile(file);}catch(e){if(e.code==='ENOENT')return null;throw e;}}
+async function atomic(file,data){
+  await fs.mkdir(path.dirname(file),{recursive:true});
+  const temp=file+'.tmp-'+randomUUID();
+  try{const h=await fs.open(temp,'wx');try{await h.writeFile(data);await h.sync();}finally{await h.close();}
+    await fs.rename(temp,file);
+  }finally{await fs.rm(temp,{force:true});}
+}
+async function setFile(file,data){if(data===null)await fs.rm(file,{force:true});else await atomic(file,data);}
+async function validSaveFile(file){const data=await optional(file);if(data)validateSave(data,'brisk');return data;}
+async function validClockFile(file){const data=await optional(file);if(data)validateClock(data.toString('ascii'));return data;}
+function compact(save){if(!save)return false;for(let i=0;i<32;i++)if(save.readUInt32LE(28+i*4096+0xff8)===0x32534b42)return true;return false;}
+async function writeState(root,active,pending=-1){await atomic(stateFile(root),JSON.stringify({version:1,active,...(pending>=0?{pending}:{})}));}
+async function applySlot(root,index){
+  const save=await validSaveFile(slotFile(root,index,'sav')),clock=await validClockFile(slotFile(root,index,'rtc'));
+  await setFile(liveFile(root,'sav'),save);await setFile(liveFile(root,'rtc'),clock);
+}
+async function initSlots(root){
+  await fs.mkdir(slotsDir(root),{recursive:true});
+  const raw=await optional(stateFile(root));
+  if(raw){
+    const s=JSON.parse(raw.toString());
+    if(s.version!==1||!validSlot(s.active)||(s.pending!==undefined&&!validSlot(s.pending)))throw Error('Invalid native slot metadata; saves left unchanged');
+    if(s.pending!==undefined){await applySlot(root,s.pending);await writeState(root,s.pending);return {active:s.pending};}
+    return s;
+  }
+  const saved=path.join(slotsDir(root),'pre-migration-compact.sav');
+  const original=await validSaveFile(saved)||await validSaveFile(liveFile(root,'sav'));
+  const clock=await validClockFile(liveFile(root,'rtc'));
+  if(compact(original)){
+    const reader=require('./native-profile-reader');
+    const {slots}=reader.parseCompactFlash(original.subarray(28));
+    const active=slots.findIndex(Boolean);
+    if(active<0)throw Error('No valid compact profile; original left unchanged');
+    if(!await optional(saved))await atomic(saved,original);
+    for(let i=0;i<2;i++){
+      if(!slots[i])continue;
+      const image=Buffer.from(original);
+      reader.makeVirtualSave(slots[i].raw).copy(image,28);
+      image.writeUInt32LE(crc32(image.subarray(28)),24);
+      validateSave(image,'brisk');
+      await atomic(slotFile(root,i,'sav'),image);
+      if(clock)await atomic(slotFile(root,i,'rtc'),clock);
+    }
+    await writeState(root,active,active);
+    await applySlot(root,active);await writeState(root,active);return {active};
+  }
+  if(original)await atomic(slotFile(root,0,'sav'),original);
+  if(clock)await atomic(slotFile(root,0,'rtc'),clock);
+  await writeState(root,0);return {active:0};
+}
+async function syncSlot(root,state){
+  const save=await validSaveFile(liveFile(root,'sav'));
+  if(compact(save))throw Error('Unexpected compact save; preserved without overwriting slot');
+  if(save)await atomic(slotFile(root,state.active,'sav'),save);
+  await setFile(slotFile(root,state.active,'rtc'),await validClockFile(liveFile(root,'rtc')));
+}
+async function listSlots(root){
+  const state=await initSlots(root);await syncSlot(root,state);
+  const saves=await Promise.all(Array.from({length:SLOT_COUNT},(_,i)=>validSaveFile(slotFile(root,i,'sav'))));
+  return {activeSlot:state.active,saves};
+}
+async function selectSlot(root,index){
+  if(!validSlot(index))throw Error('Select save slot 1 through 5');
+  const state=await initSlots(root);await syncSlot(root,state);
+  if(index!==state.active){await validSaveFile(slotFile(root,index,'sav'));await validClockFile(slotFile(root,index,'rtc'));await writeState(root,state.active,index);await applySlot(root,index);await writeState(root,index);}
+  return index;
+}
+async function getManagedProfiles(root){
+  const {activeSlot,saves}=await listSlots(root);
+  return {available:true,format:'brisk-dex-managed',activeSlot,profiles:saves.map((s,slot)=>s?{slot,occupied:true,virtualSave:Uint8Array.from(s.subarray(28))}:{slot,occupied:false})};
+}
+async function backupSlots(root){
+  const {activeSlot,saves}=await listSlots(root);
+  const profiles=await Promise.all(saves.map(async(s,i)=>({save:s?s.toString('base64'):null,rtc:s?(await validClockFile(slotFile(root,i,'rtc')))?.toString('ascii')||null:null})));
+  return JSON.stringify({format:'brisk-dex-slots-backup',version:3,profile:'brisk',activeSlot,profiles},null,2)+'\n';
+}
+async function restoreSlots(root,text){
+  if(Buffer.byteLength(text)>MAX_BACKUP_BYTES)throw Error('Backup too large');
+  const doc=JSON.parse(text);
+  if(doc.format==='brisk-native-backup'){
+    const data=parseBackup(text,'brisk');
+    if(compact(data.save))throw Error('Compact backup requires migration before restore');
+    const state=await initSlots(root);await syncSlot(root,state);
+    const result=await restoreBackup(root,'brisk',text);await syncSlot(root,state);return result;
+  }
+  const count=doc.version===2?2:doc.version===3?SLOT_COUNT:0;
+  if(doc.format!=='brisk-dex-slots-backup'||doc.profile!=='brisk'||!count||!Array.isArray(doc.profiles)||doc.profiles.length!==count||!validSlot(doc.activeSlot)||doc.activeSlot>=count)throw Error('Invalid slot backup');
+  const profiles=doc.profiles.map(p=>{
+    if(!p||!Object.hasOwn(p,'save')||!Object.hasOwn(p,'rtc'))throw Error('Missing backup fields');
+    validateClock(p.rtc);if(p.save===null){if(p.rtc!==null)throw Error('Clock without save');return {save:null,rtc:null};}
+    if(typeof p.save!=='string')throw Error('Invalid save encoding');const save=Buffer.from(p.save,'base64');
+    if(save.toString('base64')!==p.save||compact(save))throw Error('Invalid or compact backup save');validateSave(save,'brisk');return {save,rtc:p.rtc};
+  });
+  const state=await initSlots(root);await syncSlot(root,state);
+  const previous=slotsDir(root)+'.before-restore-'+randomUUID(),staging=slotsDir(root)+'.restore-'+randomUUID();
+  await fs.mkdir(staging);
+  try{
+    for(let i=0;i<profiles.length;i++){const p=profiles[i];if(p.save)await atomic(path.join(staging,'slot-'+(i+1)+'.sav'),p.save);if(p.rtc)await atomic(path.join(staging,'slot-'+(i+1)+'.rtc'),p.rtc);}
+    await atomic(path.join(staging,'state.json'),JSON.stringify({version:1,active:state.active,pending:doc.activeSlot}));
+    await fs.rename(slotsDir(root),previous);
+    try{await fs.rename(staging,slotsDir(root));}catch(e){await fs.rename(previous,slotsDir(root));throw e;}
+    await initSlots(root);return {previous};
+  }finally{await fs.rm(staging,{recursive:true,force:true});}
+}
+module.exports={MAX_BACKUP_BYTES,crc32,validateSave,saveDirectory,createBackup,parseBackup,restoreBackup,SLOT_COUNT,listSlots,selectSlot,getManagedProfiles,backupSlots,restoreSlots};
