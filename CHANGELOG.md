@@ -10,6 +10,8 @@ This file summarizes player-facing changes and significant engineering updates t
 
 ### Save source and navigation
 
+- Expanded integrated save management to five independent app-managed slots on Windows and Android. The game tab selects the active slot, while the Dex can view saved profiles. Backups use a five-slot format and accept old two-slot backups; original compact saves are preserved during migration.
+
 - Fixed party count reading to use the game's one-byte count instead of padding, validate party Pokémon checksums and level/HP, and safely recover a uniquely identified shifted party as read-only. Invalid party bytes no longer appear as fabricated Pokémon. Corrected the trainer card PC capacity to reflect actual box count.
 
 - Added a persistent Manual / Integrated Brisk Emerald save selector in Pokémon & Storage. Switching saves preserves the manual session and team selection, flushes pending manual changes, and prevents integrated game shutdown from replacing the selected manual save.

@@ -1020,7 +1020,7 @@ body.native-game-immersive #native-game-screen{box-sizing:border-box!important;w
     <div id="native-profile-panel" class="loader-panel" style="display:none;margin-bottom:14px;">
       <label for="native-profile-choice"><strong>Integrated Brisk Emerald save</strong></label>
       <select id="native-profile-choice" aria-label="Select integrated Brisk Emerald save profile">
-        <option value="0">Slot 1</option><option value="1">Slot 2</option>
+        <option value="0">Slot 1</option><option value="1">Slot 2</option><option value="2">Slot 3</option><option value="3">Slot 4</option><option value="4">Slot 5</option>
       </select>
       <p id="native-profile-status" role="status">Checking saved profiles…</p>
       <p>Each slot has its own party, 20 PC boxes, options, difficulty and randomizer settings. The integrated game owns the save; this Dex view is read-only.</p>
@@ -1350,6 +1350,7 @@ body.native-game-immersive #native-game-screen{box-sizing:border-box!important;w
       <p id="native-game-description">Play Brisk Emerald directly in Pokemon Brisk Emerald.</p>
       <p id="native-game-status" role="status">Checking integrated engine…</p>
       <div class="top-actions">
+        <label>Game save <select id="native-game-slot" disabled aria-label="Integrated game save slot"><option value="0">Slot 1</option><option value="1">Slot 2</option><option value="2">Slot 3</option><option value="3">Slot 4</option><option value="4">Slot 5</option></select></label>
         <button id="native-game-launch" type="button" class="primary" disabled>Start game</button>
         <button id="native-game-stop" type="button" disabled>Stop game</button>
         <button id="native-game-pause" type="button">Pause</button>
@@ -3258,7 +3259,7 @@ async function switchSaveSource(source){
 }
 document.getElementById('save-source').addEventListener('change',e=>switchSaveSource(e.target.value));
 document.getElementById('save-source-open').addEventListener('click',()=>document.getElementById('btn-load-sav').click());
-var nativeActiveSlot=Number(localStorage.getItem('brisk-native-dex-slot')||0)===1?1:0;
+var nativeActiveSlot=Math.max(0,Math.min(4,Math.trunc(Number(localStorage.getItem('brisk-native-dex-slot')||0)||0)));
 function loadNativeProfile(slot){
   if(!nativeProfiles?.available)return false;
   var profile=nativeProfiles.profiles?.[slot];
@@ -3298,15 +3299,16 @@ async function refreshNativeProfiles(explicit=false){
   }
   nativeProfiles=state;panel.style.display=saveSource==='integrated'?'block':'none';
   const picker=document.getElementById('native-profile-choice');
-  for(let i=0;i<2;i++){
+  for(let i=0;i<5;i++){
     const profile=state.profiles[i];
     picker.options[i].textContent='Slot '+(i+1)+(profile?.occupied?' (saved)':' (empty)');
     picker.options[i].disabled=!profile?.occupied;
   }
-  const wanted=state.profiles[nativeActiveSlot]?.occupied?nativeActiveSlot:(state.profiles[0]?.occupied?0:1);
+  const first=state.profiles.findIndex(p=>p.occupied);
+  const wanted=state.profiles[nativeActiveSlot]?.occupied?nativeActiveSlot:Math.max(0,first);
   picker.value=String(wanted);
   if(!state.profiles[wanted]?.occupied){
-    document.getElementById('native-profile-status').textContent='Neither integrated save slot has been saved yet.';
+    document.getElementById('native-profile-status').textContent='No integrated save slot has been saved yet.';
     return false;
   }
   if(!explicit&&(sourceBusy||saveSource!=='integrated'))return false;
@@ -6793,6 +6795,7 @@ let nativeRunning=false,nativeKeymask=0,nativeEngineReady=false;
 const nativeInput=new BriskNativeControls.InputState(mask=>{nativeKeymask=mask;window.briskDexAPI?.sendNativeKeys?.(mask);});
 function clearNativeInput(){nativeInput.clear();}
 function nativeTransferButtons(){
+  document.getElementById('native-game-slot').disabled=!nativeEngineReady||nativeRunning||!window.briskDexAPI?.selectNativeGameSlot;
   for(const action of ['backup','restore'])document.getElementById('native-game-'+action).disabled=!nativeEngineReady||nativeRunning;
 }
 let nativePreferences;
@@ -6828,9 +6831,29 @@ window.briskDexAPI?.onNativeState?.(state=>{
   document.getElementById('native-game-status').textContent=state.message||(nativeRunning?'Game running.':'Game stopped.');
   if(nativeRunning){nativeBlurPaused=false;applyNativeOptions();}else{
     clearNativeInput();
-    refreshNativeProfiles().catch(error=>console.warn('Native profile refresh:',error.message));
+    refreshGameSlotPicker().then(()=>refreshNativeProfiles()).catch(error=>console.warn('Game slot refresh:',error.message));
   }
   nativeTransferButtons();
+});
+let gameSlotBusy=false;
+async function refreshGameSlotPicker(){
+  const api=window.briskDexAPI,picker=document.getElementById('native-game-slot');
+  if(nativeRunning||!api?.selectNativeGameSlot||gameSlotBusy)return;
+  gameSlotBusy=true;picker.disabled=true;
+  try{
+    const state=await api.getNativeGameProfiles();
+    if(!state?.available){document.getElementById('native-game-status').textContent=state?.reason||state?.error||'Game saves unavailable';return;}
+    for(let i=0;i<5;i++)picker.options[i].textContent='Slot '+(i+1)+(state.profiles[i]?.occupied?' (saved)':' (new game)');
+    picker.value=String(state.activeSlot??0);
+    picker.disabled=!nativeEngineReady||nativeRunning;
+  }finally{gameSlotBusy=false;}
+}
+document.getElementById('native-game-slot').addEventListener('change',async e=>{
+  if(gameSlotBusy||nativeRunning)return;
+  const picker=e.target;picker.disabled=true;const launch=document.getElementById('native-game-launch');launch.disabled=true;gameSlotBusy=true;
+  try{const result=await window.briskDexAPI.selectNativeGameSlot(Number(picker.value));if(!result?.ok)throw Error(result?.error||'Save switch failed');nativeActiveSlot=Number(picker.value);localStorage.setItem('brisk-native-dex-slot',String(nativeActiveSlot));}
+  catch(error){document.getElementById('native-game-status').textContent=error.message;}
+  finally{gameSlotBusy=false;await refreshGameSlotPicker().catch(()=>{});await refreshNativeProfiles().catch(()=>{});launch.disabled=!nativeEngineReady||nativeRunning;}
 });
 async function refreshNativeGame(){
   const api=window.briskDexAPI;
@@ -6850,6 +6873,7 @@ async function refreshNativeGame(){
       document.getElementById('native-game-description').textContent=result.profile==='brisk'?'Play Brisk Emerald directly in Pokemon Brisk Emerald.':'Play the expansion engine directly in Pokemon Brisk Emerald.';
     }
     launch.disabled=result.status!=='ready'||nativeRunning;
+    if(nativeEngineReady&&!nativeRunning)await refreshGameSlotPicker();
   }catch(error){status.textContent='Unable to check native engine: '+error.message;launch.disabled=true;}
 }
 document.getElementById('native-game-launch').addEventListener('click',async()=>{
