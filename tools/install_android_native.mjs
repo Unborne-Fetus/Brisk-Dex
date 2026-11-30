@@ -22,9 +22,17 @@ const template=await fs.readFile(path.join(root,'android-native','java','BriskNa
 if(!template.includes('__BRISK_SOURCE_COMMIT__'))throw new Error('Native source pin placeholder missing');
 await fs.writeFile(path.join(javaDir,'BriskNativeGamePlugin.java'),
   template.replace('__BRISK_SOURCE_COMMIT__',pin.brisk_commit));
-for(const name of ['BriskAndroidSaveStore','BriskAndroidSaveSlots','BriskAppUpdaterPlugin']){
+for(const name of ['BriskAndroidSaveStore','BriskAndroidSaveSlots']){
   await fs.copyFile(path.join(root,'android-native','java',name+'.java'),path.join(javaDir,name+'.java'));
 }
+// Old installs keep the old channel. A migrated build explicitly selects v2.
+// Never accept arbitrary URLs or a runtime override of the trusted endpoint.
+const channel=process.env.BRISK_ANDROID_UPDATE_CHANNEL||'android-updates';
+if(!['android-updates','android-updates-v2'].includes(channel))throw new Error('Unsupported Android update channel');
+const updater=await fs.readFile(path.join(root,'android-native','java','BriskAppUpdaterPlugin.java'),'utf8');
+const legacyEndpoint='/releases/download/android-updates/';
+if(updater.split(legacyEndpoint).length!==2)throw new Error('Missing Android updater channel anchor');
+await fs.writeFile(path.join(javaDir,'BriskAppUpdaterPlugin.java'),updater.replace(legacyEndpoint,'/releases/download/'+channel+'/'));
 
 const gradleFile=path.join(root,'android','app','build.gradle');
 let gradle=await fs.readFile(gradleFile,'utf8');
