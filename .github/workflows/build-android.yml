@@ -35,6 +35,8 @@ on:
       - "tools/Makefile.android"
       - "tools/brisk-native-source.json"
       - "tools/prepare_brisk_native.py"
+      - "tools/brisk-native-port.patch"
+      - "tools/test_prepare_brisk_native.py"
       - "tools/prepare_android.mjs"
       - "tools/set_android_version.mjs"
       - "android/**"
@@ -89,6 +91,10 @@ jobs:
 
       - name: Test Android native trainer-script decoding and safety guards
         run: python3 -m unittest discover -s test/android -p 'test_native_*.py' -v
+      - name: Test APK archive validation and native source preparation
+        run: |
+          python3 -m unittest discover -s test/android -p 'test_apk_archive.py' -v
+          python3 -m unittest discover -s tools -p 'test_prepare_brisk_native.py' -v
       - name: Verify Android native bridge, saves, and lifecycle tests
         run: node --test test/android/*.test.cjs
       - name: Prepare Brisk Dex web bundle
