@@ -26,7 +26,7 @@ ANDROID_SYSTEM_LIBS = {
     "libbinder_ndk.so", "libstdc++.so", "libatomic.so",
 }
 
-def inspect_loader_closure(archive, abi, readelf="readelf"):
+def inspect_loader_closure(archive, abi, expected_commit, readelf="readelf"):
     """Check packaged dynamic dependencies and linker-compatible ELF metadata."""
     prefix=f"lib/{abi}/"
     members={Path(name).name:name for name in archive.namelist()
@@ -74,6 +74,11 @@ def inspect_loader_closure(archive, abi, readelf="readelf"):
                 elif dependency not in ANDROID_SYSTEM_LIBS:
                     problems.append(f"{abi}: {name} needs missing {dependency}")
             if name=="libbriskgame.so":
+                # The ABI adapter stores BRISK_SOURCE_COMMIT as a C string.
+                # Verify that the packaged library contains it, not just that
+                # the caller supplied the SHA from the checkout manifest.
+                if expected_commit.encode("ascii") + b"\0" not in data:
+                    problems.append(f"{abi}: packaged game adapter lacks the expected source revision")
                 symbols=subprocess.run([readelf,"-W","--dyn-syms",str(path)],
                     capture_output=True,text=True)
                 if symbols.returncode or not any(
@@ -104,7 +109,7 @@ def inspect_apk(apk, expected_commit, *, verify_loader=False, readelf="readelf")
         dependencies,loader_errors={},[]
         if verify_loader:
             for abi in architectures:
-                dependencies[abi],errors=inspect_loader_closure(archive,abi,readelf)
+                dependencies[abi],errors=inspect_loader_closure(archive,abi,expected_commit,readelf)
                 loader_errors.extend(errors)
             valid=valid and not loader_errors
         return {
@@ -113,12 +118,14 @@ def inspect_apk(apk, expected_commit, *, verify_loader=False, readelf="readelf")
             "loader_errors":loader_errors,
             "app":"Pokemon Brisk Emerald",
             "brisk_source_commit":expected_commit,
+            "embedded_adapter_revision_checked":verify_loader,
+            "embedded_adapter_revision_matches":verify_loader and valid,
             "native_transport_abis":architectures,
             "native_game_abis":core_architectures,
             "missing_game_abis":missing,
             "invalid_game_abis":sorted(set(invalid+wrong_abi)),
             "game_integrated":valid,
-            "meaning":"Presence of a native game library is necessary, not sufficient: gameplay and native save testing are also required."
+            "meaning":"Library and adapter revision checks are necessary, not sufficient: compiled archive provenance, gameplay and native save testing are also required."
         }
 
 def main():
