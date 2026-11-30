@@ -45,7 +45,7 @@ node tools/set_android_version.mjs "$sequence"
 bash tools/package_android_full_game.sh
 built="$root/android/app/build/outputs/apk/debug/app-debug.apk"
 pin="$(python3 -c 'import json; print(json.load(open("tools/brisk-native-source.json"))["brisk_commit"])')"
-python3 tools/inspect_android_apk.py "$built" --expected-commit "$pin" --require-game --output "$out/Brisk-Dex-Integrated-${sequence}.json"
+python3 tools/inspect_android_apk.py "$built" --expected-commit "$pin" --require-game --verify-loader --readelf "$sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" --output "$out/Brisk-Dex-Integrated-${sequence}.json"
 cp --no-clobber "$built" "$apk"
 sha256sum "$apk"
 echo "Verified integrated APK: $apk"
