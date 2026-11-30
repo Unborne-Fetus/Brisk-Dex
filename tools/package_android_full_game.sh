@@ -71,7 +71,7 @@ chmod +x android/gradlew
 apk="android/app/build/outputs/apk/debug/app-debug.apk"
 pin="$(python3 -c 'import json;print(json.load(open("tools/brisk-native-source.json"))["brisk_commit"])')"
 python3 tools/inspect_android_apk.py "$apk" --expected-commit "$pin" \
-  --require-game --output android-game-status.json
+  --require-game --verify-loader --readelf "$toolchain/llvm-readelf" --output android-game-status.json
 
 # Preserve the generated core in the APK, not as an external game launcher.
 python3 - "$apk" <<'PY'
