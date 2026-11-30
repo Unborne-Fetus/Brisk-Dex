@@ -75,7 +75,7 @@ test('Android writes edited PC flash through the guarded save-slot bridge',async
     assert.equal(updates[0].slot,1);
     assert.equal(updates[0].expectedCrc,-9);
     assert.deepEqual(Buffer.from(updates[0].flash,'base64'),Buffer.from(flash));
-    assert.equal((await api.updateNativeGameProfile(2,flash,-9)).ok,false);
+    assert.equal((await api.updateNativeGameProfile(5,flash,-9)).ok,false);
     assert.equal((await api.updateNativeGameProfile(0,new Uint8Array(10),-9)).ok,false);
     assert.equal(updates.length,1,'invalid transfers must not reach the native game');
   }finally{
@@ -95,7 +95,7 @@ test('Not installed on ordinary browsers or iOS',async()=>{
   }
 });
 
-test('Android exposes two independently validated app-managed native game slots',async()=>{
+test('Android exposes five independently validated app-managed native game slots',async()=>{
   const previousWindow=global.window,previousDocument=global.document;
   const {crc32}=await import(pathToFileURL(path.join(__dirname,'../../android-native/src/native-profiles.js')).href);
   function put32(bytes,offset,value){
@@ -114,7 +114,7 @@ test('Android exposes two independently validated app-managed native game slots'
   let selected=1;
   const calls=[];
   const native={
-    async profiles(){return {available:true,nativeSaves:original,activeSlot:selected};},
+    async profiles(){return {available:true,nativeSaves:[...original,null,null,null],activeSlot:selected};},
     async selectSlot({slot}){calls.push(slot);selected=slot;return {ok:true,activeSlot:slot};},
     async addListener(){return {remove(){}};}
   };
@@ -130,7 +130,7 @@ test('Android exposes two independently validated app-managed native game slots'
     assert.equal(state.available,true);
     assert.equal(state.format,'brisk-dex-managed');
     assert.equal(state.activeSlot,1);
-    assert.equal(state.profiles.length,2);
+    assert.equal(state.profiles.length,5);
     assert.equal(state.profiles[0].occupied,true);
     assert.equal(state.profiles[1].occupied,true);
     assert.equal(state.profiles[0].virtualSave[0],17);
@@ -138,8 +138,10 @@ test('Android exposes two independently validated app-managed native game slots'
     assert.deepEqual(await api.selectNativeGameSlot(0),{ok:true,activeSlot:0});
     assert.deepEqual(calls,[0]);
     assert.equal((await api.getNativeGameProfiles()).activeSlot,0);
-    assert.equal((await api.selectNativeGameSlot(2)).ok,false);
+    assert.equal((await api.selectNativeGameSlot(5)).ok,false);
     assert.deepEqual(calls,[0]);
+    assert.deepEqual(await api.selectNativeGameSlot(4),{ok:true,activeSlot:4});
+    assert.equal((await api.getNativeGameProfiles()).activeSlot,4);
     original[1]=original[1].slice(0,-4)+'aaaa';
     const invalid=await api.getNativeGameProfiles();
     assert.equal(invalid.available,false);

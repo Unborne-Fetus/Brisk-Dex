@@ -21,7 +21,7 @@ import java.util.zip.CRC32;
  */
 public final class BriskAndroidSaveStore {
     private BriskAndroidSaveStore() {}
-    public static final int MAX_BACKUP_BYTES=400000;
+    public static final int MAX_BACKUP_BYTES=1000000;
     public static final int SAVE_BYTES=131072+28;
     private static final int BRISK_LAYOUT=0x42524b31;
 

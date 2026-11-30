@@ -143,8 +143,8 @@ export function installAndroidNativeGame({Capacitor,registerPlugin}){
           reply=await native.profiles();
         }
         if(!reply.available)return reply;
-        if(!Array.isArray(reply.nativeSaves)||reply.nativeSaves.length!==2||
-           ![0,1].includes(reply.activeSlot))
+        if(!Array.isArray(reply.nativeSaves)||reply.nativeSaves.length!==5||
+           !Number.isInteger(reply.activeSlot)||reply.activeSlot<0||reply.activeSlot>=5)
           throw new Error('Android save slots returned invalid metadata');
         const profiles=reply.nativeSaves.map((encoded,slot)=>{
           if(encoded===null)return {slot,occupied:false};
@@ -160,7 +160,7 @@ export function installAndroidNativeGame({Capacitor,registerPlugin}){
       }
     },
     async updateNativeGameProfile(slot,bytes,expectedCrc){
-      if(!Number.isInteger(slot)||slot<0||slot>1||
+      if(!Number.isInteger(slot)||slot<0||slot>=5||
          !(bytes instanceof Uint8Array)||bytes.length!==131072||
          !Number.isInteger(expectedCrc))
         return {ok:false,error:'Invalid Android native save edit.'};
@@ -168,8 +168,8 @@ export function installAndroidNativeGame({Capacitor,registerPlugin}){
       return result&&result.ok?{...result,crc:result.crc|0}:result;
     },
     async selectNativeGameSlot(slot){
-      if(!Number.isInteger(slot)||slot<0||slot>1)
-        return {ok:false,error:'Select Brisk Dex save slot 1 or 2.'};
+      if(!Number.isInteger(slot)||slot<0||slot>=5)
+        return {ok:false,error:'Select Brisk Dex save slot 1 through 5.'};
       return native.selectSlot({slot});
     },
     async backupNativeSaves(){return native.backup();},

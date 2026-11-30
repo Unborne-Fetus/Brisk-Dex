@@ -231,7 +231,7 @@ public class BriskNativeGamePlugin extends Plugin {
             }
             JSObject response=new JSObject();
             response.put("ok",true);
-            response.put("message","Both Brisk Dex save slots and their game clocks were backed up.");
+            response.put("message","All Brisk Dex save slots and their game clocks were backed up.");
             call.resolve(response);
         }catch(Exception error){call.reject("Could not write native save backup: "+error.getMessage());}
     }
@@ -307,7 +307,7 @@ public class BriskNativeGamePlugin extends Plugin {
         Integer slot=call.getInt("slot");
         Integer expectedCrc=call.getInt("expectedCrc");
         String encoded=call.getString("flash");
-        if(slot==null||slot<0||slot>1||expectedCrc==null||encoded==null){
+        if(slot==null||slot<0||slot>=BriskAndroidSaveSlots.SLOT_COUNT||expectedCrc==null||encoded==null){
             call.reject("Invalid Android native save transfer request");return;
         }
         try{
@@ -331,7 +331,7 @@ public class BriskNativeGamePlugin extends Plugin {
     public void selectSlot(PluginCall call){
         if(!transferAllowed(call))return;
         Integer slot=call.getInt("slot");
-        if(slot==null||slot<0||slot>1){call.reject("Select native save slot 1 or 2.");return;}
+        if(slot==null||slot<0||slot>=BriskAndroidSaveSlots.SLOT_COUNT){call.reject("Select native save slot 1 through 5.");return;}
         try{
             int selected=BriskAndroidSaveSlots.select(getContext().getFilesDir(),slot);
             JSObject result=new JSObject();

@@ -18,6 +18,7 @@ import java.util.UUID;
  */
 public final class BriskAndroidSaveSlots {
     private BriskAndroidSaveSlots() {}
+    public static final int SLOT_COUNT=5;
     private static final String SLOTS="brisk-game-slots";
     private static final String GAME="native-brisk-emerald";
     private static final String STATE="state.json";
@@ -103,7 +104,7 @@ public final class BriskAndroidSaveSlots {
         try{
             JSONObject value=new JSONObject(new String(raw,StandardCharsets.UTF_8));
             int active=value.getInt("active"),pending=value.has("pending")?value.getInt("pending"):-1;
-            if(value.getInt("version")!=1||active<0||active>1||pending>1||pending< -1)
+            if(value.getInt("version")!=1||active<0||active>=SLOT_COUNT||pending>=SLOT_COUNT||pending< -1)
                 throw new IOException("Invalid save-slot metadata; existing saves were not changed");
             return new State(active,pending);
         }catch(org.json.JSONException error){
@@ -168,11 +169,12 @@ public final class BriskAndroidSaveSlots {
             return new Snapshot(0,null,original);
         }
         sync(root,state);
-        return new Snapshot(state.active,new byte[][]{
-            validated(slot(root,0,"sav")),validated(slot(root,1,"sav"))},null);
+        byte[][] saves=new byte[SLOT_COUNT][];
+        for(int i=0;i<SLOT_COUNT;i++)saves[i]=validated(slot(root,i,"sav"));
+        return new Snapshot(state.active,saves,null);
     }
     public static synchronized int select(File root,int requested) throws IOException {
-        if(requested<0||requested>1)throw new IOException("Select save slot 1 or 2");
+        if(requested<0||requested>=SLOT_COUNT)throw new IOException("Select save slot 1 through 5");
         State current=init(root);
         if(current==null)throw new IOException("Migrate the original dual-profile save before switching");
         sync(root,current);
@@ -189,7 +191,7 @@ public final class BriskAndroidSaveSlots {
      */
     public static synchronized int updateProfile(File root,int index,int expectedCrc,byte[] flash)
             throws IOException {
-        if(index<0||index>1)throw new IOException("Invalid Brisk Dex save slot");
+        if(index<0||index>=SLOT_COUNT)throw new IOException("Invalid Brisk Dex save slot");
         if(flash==null||flash.length!=131072)throw new IOException("Expected a complete 128 KiB flash image");
         // Only accept the legacy per-sector layout used by Brisk Dex-managed slots.
         boolean[] seen=new boolean[14];
@@ -232,7 +234,7 @@ public final class BriskAndroidSaveSlots {
         return nextCrc;
     }
     public static synchronized void migrate(File root,byte[][] saves,int active) throws IOException {
-        if(active<0||active>1||saves==null||saves.length!=2||saves[active]==null)
+        if(active<0||active>=2||saves==null||saves.length!=2||saves[active]==null)
             throw new IOException("Invalid target save profiles");
         for(byte[] save:saves)if(save!=null)BriskAndroidSaveStore.validateSave(save);
         if(readState(root)!=null)throw new IOException("Native save slots are already initialized");
@@ -255,7 +257,7 @@ public final class BriskAndroidSaveSlots {
         writeState(root,active,-1);
     }
     /**
-     * Backup both independent app-managed profiles and RTC offsets as one
+     * Backup all independent app-managed profiles and RTC offsets as one
      * validated portable file. Earlier single-profile backups stay readable.
      */
     public static synchronized String backup(File root) throws Exception {
@@ -264,11 +266,11 @@ public final class BriskAndroidSaveSlots {
             throw new IOException("Migrate the original compact profiles before backing up");
         JSONObject backup=new JSONObject();
         backup.put("format","brisk-dex-slots-backup");
-        backup.put("version",2);
+        backup.put("version",3);
         backup.put("profile","brisk");
         backup.put("activeSlot",snapshot.activeSlot);
         JSONArray profiles=new JSONArray();
-        for(int i=0;i<2;i++){
+        for(int i=0;i<SLOT_COUNT;i++){
             JSONObject entry=new JSONObject();
             byte[] save=snapshot.saves[i];
             // A clock without a saved profile must not create an invalid
@@ -309,15 +311,16 @@ public final class BriskAndroidSaveSlots {
             return recovery;
         }
         if(!"brisk-dex-slots-backup".equals(document.optString("format"))||
-           document.optInt("version")!=2||!"brisk".equals(document.optString("profile")))
+           (document.optInt("version")!=2&&document.optInt("version")!=3)||!"brisk".equals(document.optString("profile")))
             throw new IOException("Not a compatible Brisk Dex save-slot backup");
         int active=document.getInt("activeSlot");
         JSONArray profiles=document.getJSONArray("profiles");
-        if(active<0||active>1||profiles.length()!=2)
+        int count=document.optInt("version")==2?2:SLOT_COUNT;
+        if(active<0||active>=count||profiles.length()!=count)
             throw new IOException("Invalid backup save-slot metadata");
-        byte[][] saves=new byte[2][];
-        byte[][] clocks=new byte[2][];
-        for(int i=0;i<2;i++){
+        byte[][] saves=new byte[SLOT_COUNT][];
+        byte[][] clocks=new byte[SLOT_COUNT][];
+        for(int i=0;i<count;i++){
             JSONObject entry=profiles.getJSONObject(i);
             if(!entry.has("save")||!entry.has("rtc"))
                 throw new IOException("A native backup slot is missing required fields");
@@ -337,7 +340,7 @@ public final class BriskAndroidSaveSlots {
         ensure(staging);
         boolean originalMoved=false,activated=false;
         try{
-            for(int i=0;i<2;i++){
+            for(int i=0;i<SLOT_COUNT;i++){
                 if(saves[i]!=null)atomic(new File(staging,"slot-"+(i+1)+".sav"),saves[i]);
                 if(clocks[i]!=null)atomic(new File(staging,"slot-"+(i+1)+".rtc"),clocks[i]);
             }
