@@ -66,3 +66,36 @@ Even a successfully linked library must still pass native startup, frame
 rendering, audio, battle, save/reload and hardware-device testing. Do not
 describe transport-only previews or merely successful JNI compilation as
 playable integrated Android games.
+
+## New permanent signing generation (V2 migration)
+
+If the original key is unrecoverable, keep the old release and fingerprint
+intact. A new signing key cannot update existing Android installations in
+place. The V2 build targets `android-updates-v2` rather than the old channel.
+
+1. On a trusted local computer, use Android Studio's **Generate Signed Bundle
+   or APK** dialog to create a new keystore and key alias. Choose a strong
+   password and keep encrypted backups. Never commit the keystore or paste
+   its contents or passwords into a chat.
+2. Export the public certificate SHA-256 fingerprint (64 lowercase hex digits
+   with no colons), and set the GitHub Actions repository variable
+   `BRISK_ANDROID_V2_CERT_SHA256` to that public fingerprint.
+3. Configure the four existing encrypted Actions signing secrets using the
+   new key, then set `BRISK_ANDROID_V2_ENABLED=true`. Dispatch the integrated
+   Android workflow on main. A successful signed preview is a migration
+   candidate, not yet an approved update-channel release.
+4. Back up all managed game slots to a location outside the installed app
+   and check the backups are readable. On a test device, verify the signed
+   candidate installs, restores the exported saves, starts the native engine,
+   handles battles and reloads saves. Also test future same-signer installation.
+   Do not uninstall an existing app until the external backup is verified.
+5. Only after actual device testing, set `BRISK_ANDROID_V2_DEVICE_TESTS_APPROVED=true`
+   and `BRISK_ANDROID_V2_BOOTSTRAP_APPROVED=true`. A new successful CI run
+   may initialize the separate V2 release. Distribution approval remains
+   mandatory. After the first release succeeds, disable bootstrap approval.
+   Later V2 updates must match the established V2 signer and increase the
+   version code. The original channel is never overwritten by the migration.
+
+The private key must be generated and secured by the maintainer. CI verifies
+the public fingerprint and refuses signing-key mismatch. Do not change the
+legacy certificate pin to make an incompatible APK appear installable.
