@@ -23,12 +23,12 @@ class AndroidArchiveTests(unittest.TestCase):
         struct.pack_into("<HH",header,16,3,183)
         return bytes(header)
 
-    def make_apk(self,root,core=False,bad_core=False):
+    def make_apk(self,root,core=False,bad_core=False,core_pin=PIN):
         dest=root/"test.apk"
         with ZipFile(dest,"w") as archive:
             archive.writestr("lib/arm64-v8a/libbriskandroid.so",self.arm64_elf())
             if core:archive.writestr("lib/arm64-v8a/libbriskgame.so",
-                b"not-a-game" if bad_core else self.arm64_elf())
+                b"not-a-game" if bad_core else self.arm64_elf()+core_pin.encode("ascii")+b"\0")
         return dest
     def test_transport_only_is_not_playable(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -65,6 +65,23 @@ class AndroidArchiveTests(unittest.TestCase):
                     archive.writestr("lib/arm64-v8a/libSDL2.so",self.arm64_elf())
                 result=probe.inspect_apk(apk,PIN,verify_loader=True)
                 self.assertTrue(result["game_integrated"],result["loader_errors"])
+
+    def test_loader_rejects_stale_packaged_adapter(self):
+        with tempfile.TemporaryDirectory() as temp:
+            apk=self.make_apk(Path(temp),core=True,core_pin="0"*40)
+            def fake_readelf(args,**kwargs):
+                output={
+                    "-d":"(NEEDED) Shared library: [libc.so]",
+                    "-l":"  LOAD 0x000000 0x000000 0x000000 0x1000 0x1000 R E 0x4000",
+                    "--dyn-syms":" 1: 00000000 24 FUNC GLOBAL DEFAULT 1 brisk_android_core_v1_entry",
+                }[args[2]]
+                return SimpleNamespace(stdout=output,returncode=0)
+            with patch.object(probe.subprocess,"run",side_effect=fake_readelf):
+                result=probe.inspect_apk(apk,PIN,verify_loader=True)
+                self.assertFalse(result["game_integrated"])
+                self.assertTrue(result["embedded_adapter_revision_checked"])
+                self.assertFalse(result["embedded_adapter_revision_matches"])
+                self.assertTrue(any("expected source revision" in e for e in result["loader_errors"]))
 
     def test_reject_wrong_source_pin(self):
         with tempfile.TemporaryDirectory() as temp:
