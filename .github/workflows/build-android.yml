@@ -44,6 +44,11 @@ on:
       - "test/android/**"
       - ".github/workflows/build-android.yml"
 
+# Switching this variable selects a separate update channel, never overwriting
+# the historical signing identity or release.
+env:
+  BRISK_ANDROID_UPDATE_CHANNEL: ${{ vars.BRISK_ANDROID_V2_ENABLED == 'true' && 'android-updates-v2' || 'android-updates' }}
+
 jobs:
   build:
     outputs:
@@ -154,9 +159,14 @@ jobs:
           BRISK_ANDROID_STORE_PASSWORD: ${{ secrets.BRISK_ANDROID_STORE_PASSWORD }}
           BRISK_ANDROID_KEY_PASSWORD: ${{ secrets.BRISK_ANDROID_KEY_PASSWORD }}
           BRISK_ANDROID_KEY_ALIAS: ${{ secrets.BRISK_ANDROID_KEY_ALIAS }}
+          V2_CERT_SHA256: ${{ vars.BRISK_ANDROID_V2_CERT_SHA256 }}
         run: |
           set -euo pipefail
           if [ -z "$BRISK_ANDROID_KEYSTORE_BASE64" ]; then
+            if [ "$BRISK_ANDROID_UPDATE_CHANNEL" = android-updates-v2 ]; then
+              echo "::error::V2 signing requires a securely configured persistent signer."
+              exit 1
+            fi
             echo "channel_signing=false" >> "$GITHUB_OUTPUT"
             echo "::notice::No stable Android signer configured; publish preview only, never the in-app channel."
             exit 0
@@ -171,6 +181,14 @@ jobs:
           # An APK can update the existing installation only when it uses the
           # exact trusted signing key. Refuse accidental certificate rotation.
           expected="$(tr -d '[:space:]' < tools/android-channel-cert.sha256)"
+          if [ "$BRISK_ANDROID_UPDATE_CHANNEL" = android-updates-v2 ]; then
+            legacy="$expected"
+            expected="$V2_CERT_SHA256"
+            if ! [[ "$expected" =~ ^[a-f0-9]{64}$ ]] || [ "$expected" = "$legacy" ]; then
+              echo "::error::Configure the new public V2 certificate SHA-256 (not the legacy fingerprint)."
+              exit 1
+            fi
+          fi
           actual="$(keytool -list -v -keystore android/.secure/channel.jks \
             -storepass "$BRISK_ANDROID_STORE_PASSWORD" \
             -alias "$BRISK_ANDROID_KEY_ALIAS" |
@@ -235,12 +253,17 @@ jobs:
       - name: Verify resulting APK signer matches the existing channel
         if: steps.signing.outputs.channel_signing == 'true'
         shell: bash
+        env:
+          V2_CERT_SHA256: ${{ vars.BRISK_ANDROID_V2_CERT_SHA256 }}
         run: |
           set -euo pipefail
           sdk_tools="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/build-tools"
           apksigner="$(find "$sdk_tools" -type f -name apksigner | sort -V | tail -n 1)"
           test -n "$apksigner"
           expected="$(tr -d '[:space:]' < tools/android-channel-cert.sha256)"
+          if [ "$BRISK_ANDROID_UPDATE_CHANNEL" = android-updates-v2 ]; then
+            expected="$V2_CERT_SHA256"
+          fi
           actual="$("$apksigner" verify --print-certs Brisk-Dex-Android.apk |
             sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 |
             tr '[:upper:]' '[:lower:]')"
@@ -283,13 +306,14 @@ jobs:
         shell: bash
         env:
           DISTRIBUTION_APPROVED: ${{ vars.BRISK_ANDROID_DISTRIBUTION_APPROVED }}
-          DEVICE_TESTS_APPROVED: ${{ vars.BRISK_ANDROID_DEVICE_TESTS_APPROVED }}
+          DEVICE_TESTS_APPROVED: ${{ vars.BRISK_ANDROID_V2_ENABLED == 'true' && vars.BRISK_ANDROID_V2_DEVICE_TESTS_APPROVED || vars.BRISK_ANDROID_V2_ENABLED != 'true' && vars.BRISK_ANDROID_DEVICE_TESTS_APPROVED || 'false' }}
           CHANNEL_SIGNING: ${{ steps.signing.outputs.channel_signing }}
           GAME_INTEGRATED: ${{ steps.game.outputs.game_integrated }}
         run: |
           set -euo pipefail
           {
             echo '## Android publication status'
+            echo "- Update channel: $BRISK_ANDROID_UPDATE_CHANNEL"
             echo "- Native game packaged: ${GAME_INTEGRATED:-false}"
             echo "- Distribution approved: ${DISTRIBUTION_APPROVED:-false}"
             echo "- Trusted signing key verified: ${CHANNEL_SIGNING:-false}"
@@ -358,7 +382,7 @@ jobs:
   publish-channel:
     name: Publish only compatible in-app update
     needs: build
-    if: github.ref == 'refs/heads/main' && needs.build.outputs.channel_signing == 'true' && needs.build.outputs.game_integrated == 'true' && vars.BRISK_ANDROID_DISTRIBUTION_APPROVED == 'true' && vars.BRISK_ANDROID_DEVICE_TESTS_APPROVED == 'true'
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.channel_signing == 'true' && needs.build.outputs.game_integrated == 'true' && vars.BRISK_ANDROID_DISTRIBUTION_APPROVED == 'true' && ((vars.BRISK_ANDROID_V2_ENABLED == 'true' && vars.BRISK_ANDROID_V2_DEVICE_TESTS_APPROVED == 'true') || (vars.BRISK_ANDROID_V2_ENABLED != 'true' && vars.BRISK_ANDROID_DEVICE_TESTS_APPROVED == 'true'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -371,15 +395,29 @@ jobs:
         with:
           name: Brisk-Dex-Android
           path: release
-      - name: Verify new APK matches installed update-channel signature and increases version code
+      - name: Verify new APK matches the selected update-channel signature and increases version code
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          V2_CERT_SHA256: ${{ vars.BRISK_ANDROID_V2_CERT_SHA256 }}
+          V2_BOOTSTRAP_APPROVED: ${{ vars.BRISK_ANDROID_V2_BOOTSTRAP_APPROVED }}
         run: |
           set -euo pipefail
           mkdir -p previous
-          gh release download android-updates --pattern Brisk-Dex-Android.apk --dir previous
+          bootstrap=false
+          previous_tag="$BRISK_ANDROID_UPDATE_CHANNEL"
+          if [ "$previous_tag" = android-updates-v2 ] && ! gh release view "$previous_tag" --json tagName >/dev/null 2>&1; then
+            if [ "$V2_BOOTSTRAP_APPROVED" != true ]; then
+              echo "::error::Initial V2 channel publication requires explicit bootstrap approval."
+              exit 1
+            fi
+            # Use the legacy version for monotonicity only. The new signer is
+            # independently pinned and the old channel remains untouched.
+            bootstrap=true
+            previous_tag=android-updates
+          fi
+          gh release download "$previous_tag" --pattern Brisk-Dex-Android.apk --dir previous
           old=previous/Brisk-Dex-Android.apk
           new=release/Brisk-Dex-Android.apk
           test -s "$old" && test -s "$new" && test -s release/android-update.json
@@ -389,8 +427,15 @@ jobs:
           test -n "$apksigner" && test -n "$aapt"
           old_cert="$("$apksigner" verify --print-certs "$old" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
           new_cert="$("$apksigner" verify --print-certs "$new" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
-          if [ -z "$old_cert" ] || [ "$old_cert" != "$new_cert" ]; then
-            echo "::error::APK certificate differs from existing android-updates APK. Not publishing an update that would fail in-place installation."
+          if [ "$BRISK_ANDROID_UPDATE_CHANNEL" = android-updates-v2 ]; then
+            actual="$(printf '%s' "$new_cert" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+            if ! [[ "$V2_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]] || [ "$actual" != "$V2_CERT_SHA256" ]; then
+              echo "::error::V2 APK does not match its configured public signing certificate."
+              exit 1
+            fi
+          fi
+          if [ -z "$old_cert" ] || [ -z "$new_cert" ] || { [ "$bootstrap" != true ] && [ "$old_cert" != "$new_cert" ]; }; then
+            echo "::error::APK certificate differs from existing selected channel. Not publishing an incompatible update."
             exit 1
           fi
           old_code="$("$aapt" dump badging "$old" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1)"
@@ -409,11 +454,21 @@ jobs:
               assert manifest["sha256"] == hashlib.file_digest(src, "sha256").hexdigest()
           print("Manifest hash and APK size verified")
           PY
+          echo "BRISK_ANDROID_V2_BOOTSTRAP=$bootstrap" >> "$GITHUB_ENV"
       - name: Update trusted Android channel
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh release upload android-updates release/Brisk-Dex-Android.apk --clobber
-          gh release upload android-updates release/android-update.json --clobber
+          if [ "$BRISK_ANDROID_V2_BOOTSTRAP" = true ]; then
+            test "$BRISK_ANDROID_UPDATE_CHANNEL" = android-updates-v2
+            # Creation fails if the tag already exists; never replace the legacy
+            # release or silently overwrite an existing new channel.
+            gh release create android-updates-v2 release/Brisk-Dex-Android.apk release/android-update.json release/android-game-status.json \
+              --target "$GITHUB_SHA" --title "Brisk Dex Android updates (new signer)" \
+              --notes "New signing generation. Existing installations require a verified save backup and one-time reinstall. This channel serves compatible future updates for migrated installations."
+          else
+            gh release upload "$BRISK_ANDROID_UPDATE_CHANNEL" release/Brisk-Dex-Android.apk --clobber
+            gh release upload "$BRISK_ANDROID_UPDATE_CHANNEL" release/android-update.json --clobber
+          fi
