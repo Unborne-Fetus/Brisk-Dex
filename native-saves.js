@@ -32,7 +32,8 @@ async function createBackup(userData,profile){
   return JSON.stringify({format:'brisk-native-backup',version:1,profile,createdAt:new Date().toISOString(),save:save.toString('base64'),rtc},null,2)+'\n';
 }
 function parseBackup(text,profile){
-  if(Buffer.byteLength(text)>MAX_BACKUP_BYTES)throw new Error('The backup is too large.');
+  // Legacy single-container backups retain their original bounded format.
+  if(Buffer.byteLength(text)>200000)throw new Error('The backup is too large.');
   const backup=JSON.parse(text);
   if(!backup||backup.format!=='brisk-native-backup'||backup.version!==1||backup.profile!==profile||typeof backup.save!=='string')
     throw new Error('Choose a native backup for the currently installed game.');
