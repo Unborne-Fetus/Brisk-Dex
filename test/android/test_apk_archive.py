@@ -66,6 +66,26 @@ class AndroidArchiveTests(unittest.TestCase):
                 result=probe.inspect_apk(apk,PIN,verify_loader=True)
                 self.assertTrue(result["game_integrated"],result["loader_errors"])
 
+    def test_loader_rejects_writable_executable_game_segment(self):
+        with tempfile.TemporaryDirectory() as temp:
+            apk=self.make_apk(Path(temp),core=True)
+            def fake_readelf(args,**kwargs):
+                command=args[2]
+                if command=="-d":
+                    output=""
+                elif command=="-l":
+                    flags="RWE" if args[-1].endswith("libbriskgame.so") else "RW"
+                    output=("  LOAD 0x000000 0x000000 0x000000 0x1000 0x1000 R E 0x4000\n"
+                            f"  LOAD 0x004000 0x004000 0x004000 0x1000 0x1000 {flags} 0x4000")
+                else:
+                    output=" 1: 00000000 24 FUNC GLOBAL DEFAULT 1 brisk_android_core_v1_entry"
+                return SimpleNamespace(stdout=output,returncode=0)
+            with patch.object(probe.subprocess,"run",side_effect=fake_readelf):
+                result=probe.inspect_apk(apk,PIN,verify_loader=True)
+            self.assertFalse(result["game_integrated"])
+            self.assertEqual(result["loader_errors"],
+                ["arm64-v8a: libbriskgame.so has a writable and executable LOAD segment"])
+
     def test_reject_wrong_source_pin(self):
         with tempfile.TemporaryDirectory() as temp:
             with self.assertRaises(ValueError):
