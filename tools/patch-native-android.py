@@ -339,6 +339,48 @@ static inline uintptr_t BriskDecodePackedPointer(uint32_t word)
         "Android music counts")
     path.write_text(text)
 
+
+    # Diagnostic branch only: log native boot boundaries, never per-frame traffic.
+    path = platform / "main.c"
+    text = path.read_text()
+    text = replace_once(text, '#include <stdio.h>',
+        '#include <stdio.h>\n#include <android/log.h>\n'
+        'void brisk_android_boot_trace(const char *stage)\n'
+        '{ __android_log_print(ANDROID_LOG_INFO, "BriskBootTrace", "%s", stage); }',
+        "Android boot logger")
+    text = replace_once(text, '        if (steps[i].start(options) != 0) {',
+        '        brisk_android_boot_trace(steps[i].name);\n'
+        '        if (steps[i].start(options) != 0) {',
+        "Android init stages")
+    text = replace_once(text,
+        '    frame_power_on();\n    game_hooks_forget_agb_main_loop();\n    AgbMain();',
+        '    brisk_android_boot_trace("frame_power_on");\n'
+        '    frame_power_on();\n    game_hooks_forget_agb_main_loop();\n'
+        '    brisk_android_boot_trace("call AgbMain");\n    AgbMain();',
+        "Android first frame power-on")
+    text = replace_once(text, 'static void run_frame(void)\n{',
+        'static void run_frame(void)\n{\n'
+        '    static int traced_first_frame;\n'
+        '    if (!traced_first_frame) {\n        traced_first_frame = 1;\n'
+        '        brisk_android_boot_trace("entered native run_frame");\n    }',
+        "Android first VBlank frame")
+    path.write_text(text)
+    path = root / "src" / "main.c"
+    text = path.read_text()
+    text = replace_once(text, 'void AgbMain(void)\n{',
+        'extern void brisk_android_boot_trace(const char *stage);\n'
+        'void AgbMain(void)\n{\n    brisk_android_boot_trace("AgbMain entered");',
+        "Android game startup entry")
+    for call in ("m4aSoundInit", "InitRFU", "RtcInit", "CheckForFlashMemory",
+                 "InitMainCallbacks", "InitMapMusic"):
+        text = replace_once(text, f"    {call}();",
+            f'    brisk_android_boot_trace("AgbMain: {call}");\n    {call}();',
+            f"Android game startup {call}")
+    text = replace_once(text, 'void AgbMainLoop(void)\n{',
+        'void AgbMainLoop(void)\n{\n    brisk_android_boot_trace("AgbMainLoop entered");',
+        "Android first game loop entry")
+    path.write_text(text)
+
     print("Installed Brisk Android callbacks, ARM64 jumps and ASLR-safe packed script pointers.")
 
 if __name__ == "__main__":
