@@ -70,6 +70,45 @@ static struct Sprite *GetAndroidMonAnimSprite(u8 taskId)
     return text.replace(legacy, full)
 
 
+def patch_android_door_animation(text):
+    """Keep both door-animation pointers intact under Android ARM64 ASLR."""
+    text = replace_once(text, '#include "global.h"',
+        '#include "global.h"\n#ifdef BRISK_ANDROID\n#include <string.h>\n#endif',
+        "Android door pointer memcpy declaration")
+    field = "#define tY data[7]"
+    text = replace_once(text, field, field + '''
+#ifdef BRISK_ANDROID
+// Door task state uses slots 0 through 7; the remaining two 4-halfword
+// slots carry the native pointers without changing the common task layout.
+enum { ANDROID_DOOR_FRAMES_SLOT = 8, ANDROID_DOOR_GFX_SLOT = 12 };
+_Static_assert(sizeof(struct DoorAnimFrame *) <=
+    (ANDROID_DOOR_GFX_SLOT - ANDROID_DOOR_FRAMES_SLOT) * sizeof(gTasks[0].data[0]),
+    "Door task frame pointer would overlap the graphics pointer");
+_Static_assert(sizeof(gTasks[0].data) >= sizeof(struct DoorGraphics *)
+    + ANDROID_DOOR_GFX_SLOT * sizeof(gTasks[0].data[0]),
+    "Door task has no room for its native graphics pointer");
+#endif''', "Android door full-width task fields")
+    reader = (
+        "    struct DoorAnimFrame *frames = (struct DoorAnimFrame *)(tFramesHi << 16 | tFramesLo);\n"
+        "    struct DoorGraphics *gfx = (struct DoorGraphics *)(tGfxHi << 16 | tGfxLo);")
+    text = replace_once(text, reader, '''#ifdef BRISK_ANDROID
+    struct DoorAnimFrame *frames;
+    struct DoorGraphics *gfx;
+    memcpy(&frames, &data[ANDROID_DOOR_FRAMES_SLOT], sizeof(frames));
+    memcpy(&gfx, &data[ANDROID_DOOR_GFX_SLOT], sizeof(gfx));
+#else
+''' + reader + "\n#endif", "Android door full-width readers")
+    writer = ("        tFramesLo = (u32)frames;\n"
+              "        tFramesHi = (u32)frames >> 16;\n\n"
+              "        tGfxLo = (u32)gfx;\n"
+              "        tGfxHi = (u32)gfx >> 16;")
+    return replace_once(text, writer, '''#ifdef BRISK_ANDROID
+        memcpy(&data[ANDROID_DOOR_FRAMES_SLOT], &frames, sizeof(frames));
+        memcpy(&data[ANDROID_DOOR_GFX_SLOT], &gfx, sizeof(gfx));
+#else
+''' + writer + "\n#endif", "Android door full-width writers")
+
+
 def patch(root):
     platform = root / "platform"
     path = platform / "video.c"
@@ -389,6 +428,9 @@ static inline uintptr_t BriskDecodePackedPointer(uint32_t word)
 
     path = root / "src" / "pokemon_animation.c"
     path.write_text(patch_android_mon_animation(path.read_text()))
+
+    path = root / "src" / "field_door.c"
+    path.write_text(patch_android_door_animation(path.read_text()))
 
     print("Installed Brisk Android callbacks, ARM64 jumps and ASLR-safe packed script pointers.")
 
