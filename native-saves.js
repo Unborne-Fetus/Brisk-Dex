@@ -24,6 +24,7 @@ function saveDirectory(userData,profile){
 }
 async function createBackup(userData,profile){
   const dir=saveDirectory(userData,profile);
+  if(profile==='brisk')await recoverRestore(dir);
   const save=await fs.readFile(path.join(dir,'pokeemerald.sav'));
   validateSave(save,profile);
   let rtc=null;
@@ -44,8 +45,9 @@ function parseBackup(text,profile){
 }
 async function restoreBackup(userData,profile,text){
   const backup=parseBackup(text,profile); // Validate everything before touching player files.
-  const dir=saveDirectory(userData,profile),staging=dir+'.restore-'+randomUUID();
-  const previous=dir+'.before-restore-'+randomUUID();
+  const dir=saveDirectory(userData,profile);
+  if(profile==='brisk')await recoverRestore(dir);
+  const staging=dir+'.restore-'+randomUUID(),previous=dir+'.before-restore-'+randomUUID();
   let moved=false;
   await fs.mkdir(userData,{recursive:true});
   try{
@@ -53,10 +55,11 @@ async function restoreBackup(userData,profile,text){
     await fs.writeFile(path.join(staging,'pokeemerald.sav'),backup.save,{flag:'wx'});
     if(backup.rtc!==null)await fs.writeFile(path.join(staging,'pokeemerald.rtc'),backup.rtc,{flag:'wx'});
     try{await fs.copyFile(path.join(dir,'settings.ini'),path.join(staging,'settings.ini'));}catch(error){if(error.code!=='ENOENT')throw error;}
+    if(profile==='brisk')return {previous:await installRestore(dir,staging,previous)};
     try{await fs.rename(dir,previous);moved=true;}catch(error){if(error.code!=='ENOENT')throw error;}
     try{await fs.rename(staging,dir);}catch(error){if(moved)await fs.rename(previous,dir);throw error;}
     return {previous:moved?previous:null};
-  }finally{await fs.rm(staging,{recursive:true,force:true});}
+  }finally{await discardUnjournaledStage(dir,staging);}
 }
 // Five app-managed slots. Pending state journals a complete slot switch.
 const SLOT_COUNT=5;
@@ -73,6 +76,49 @@ async function atomic(file,data){
     await fs.rename(temp,file);
   }finally{await fs.rm(temp,{force:true});}
 }
+// The journal is a sibling: it survives either directory rename. If the
+// previous directory was moved but the new one was not installed, roll back;
+// if installation completed, retain its pending slot and the old backup.
+const restoreJournal=dir=>dir+'.restore-journal.json';
+const restoreId=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+async function isDirectory(dir){
+  try{if(!(await fs.lstat(dir)).isDirectory())throw Error('Unexpected save path; saves left unchanged');return true;}
+  catch(error){if(error.code==='ENOENT')return false;throw error;}
+}
+async function recoverRestore(dir){
+  const journal=restoreJournal(dir),raw=await optional(journal);
+  if(!raw)return;
+  const data=JSON.parse(raw.toString('utf8'));
+  if(data?.version!==1||typeof data.staging!=='string'||!restoreId.test(data.staging)
+      ||typeof data.previous!=='string'||!restoreId.test(data.previous))
+    throw Error('Invalid restore journal; saves left unchanged');
+  const staging=dir+'.restore-'+data.staging,previous=dir+'.before-restore-'+data.previous;
+  if(!await isDirectory(dir)){
+    if(await isDirectory(previous))await fs.rename(previous,dir);
+    else if(await isDirectory(staging))await fs.rename(staging,dir);
+    else throw Error('Interrupted restore is missing both save directories; saves left unchanged');
+  }
+  await fs.rm(staging,{recursive:true,force:true});
+  await fs.rm(journal,{force:true});
+}
+async function installRestore(dir,staging,previous){
+  const journal=restoreJournal(dir);
+  await atomic(journal,JSON.stringify({version:1,staging:staging.slice((dir+'.restore-').length),
+    previous:previous.slice((dir+'.before-restore-').length)}));
+  let moved=false;
+  try{
+    try{await fs.rename(dir,previous);moved=true;}catch(error){if(error.code!=='ENOENT')throw error;}
+    await fs.rename(staging,dir);
+  }catch(error){
+    await recoverRestore(dir);
+    throw error;
+  }
+  await fs.rm(journal,{force:true});
+  return moved?previous:null;
+}
+async function discardUnjournaledStage(dir,staging){
+  if(!await optional(restoreJournal(dir)))await fs.rm(staging,{recursive:true,force:true});
+}
 async function setFile(file,data){if(data===null)await fs.rm(file,{force:true});else await atomic(file,data);}
 async function validSaveFile(file){const data=await optional(file);if(data)validateSave(data,'brisk');return data;}
 async function validClockFile(file){const data=await optional(file);if(data)validateClock(data.toString('ascii'));return data;}
@@ -83,6 +129,8 @@ async function applySlot(root,index){
   await setFile(liveFile(root,'sav'),save);await setFile(liveFile(root,'rtc'),clock);
 }
 async function initSlots(root){
+  await recoverRestore(saveDirectory(root,'brisk'));
+  await recoverRestore(slotsDir(root));
   await fs.mkdir(slotsDir(root),{recursive:true});
   const raw=await optional(stateFile(root));
   if(raw){
@@ -165,9 +213,8 @@ async function restoreSlots(root,text){
   try{
     for(let i=0;i<profiles.length;i++){const p=profiles[i];if(p.save)await atomic(path.join(staging,'slot-'+(i+1)+'.sav'),p.save);if(p.rtc)await atomic(path.join(staging,'slot-'+(i+1)+'.rtc'),p.rtc);}
     await atomic(path.join(staging,'state.json'),JSON.stringify({version:1,active:state.active,pending:doc.activeSlot}));
-    await fs.rename(slotsDir(root),previous);
-    try{await fs.rename(staging,slotsDir(root));}catch(e){await fs.rename(previous,slotsDir(root));throw e;}
-    await initSlots(root);return {previous};
-  }finally{await fs.rm(staging,{recursive:true,force:true});}
+    const old=await installRestore(slotsDir(root),staging,previous);
+    await initSlots(root);return {previous:old};
+  }finally{await discardUnjournaledStage(slotsDir(root),staging);}
 }
 module.exports={MAX_BACKUP_BYTES,crc32,validateSave,saveDirectory,createBackup,parseBackup,restoreBackup,SLOT_COUNT,listSlots,selectSlot,getManagedProfiles,backupSlots,restoreSlots};
