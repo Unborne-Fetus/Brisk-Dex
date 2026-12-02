@@ -14,6 +14,18 @@ def replace_once(text, before, after, label):
         raise RuntimeError(f"{label}: pinned native source mismatch ({count} anchors)")
     return text.replace(before, after)
 
+def patch_android_key_update(text):
+    """Select the Android input mask without losing the shared KEYINPUT write."""
+    desktop = '''    const uint16_t keys = state.source == INPUT_SOURCE_HOST ? read_host_keys()
+        : brisk_reader_started ? (uint16_t)SDL_AtomicGet(&brisk_keys) : state.script_keys;'''
+    write = "\n    write_keyinput(overlay_game_keys(keys));"
+    android = '''#ifdef BRISK_ANDROID
+    const uint16_t keys = state.source == INPUT_SOURCE_HOST ? read_host_keys() : brisk_android_keymask();
+#else
+''' + desktop + "\n#endif"
+    return replace_once(text, desktop + write, android + write, "Android native keys")
+
+
 def patch(root):
     platform = root / "platform"
     path = platform / "video.c"
@@ -51,15 +63,7 @@ bool input_brisk_active(void) { return true; }
 ''' + base + '''
 #endif'''
     text = replace_once(text, base, android, "Android native control options")
-    base = '''    const uint16_t keys = state.source == INPUT_SOURCE_HOST ? read_host_keys()
-        : brisk_reader_started ? (uint16_t)SDL_AtomicGet(&brisk_keys) : state.script_keys;
-    write_keyinput(overlay_game_keys(keys));'''
-    android = '''#ifdef BRISK_ANDROID
-    const uint16_t keys = state.source == INPUT_SOURCE_HOST ? read_host_keys() : brisk_android_keymask();
-#else
-''' + base + '''
-#endif'''
-    text = replace_once(text, base, android, "Android native keys")
+    text = patch_android_key_update(text)
     path.write_text(text)
 
     # The existing desktop frame stream pauses before its frame step hook.
