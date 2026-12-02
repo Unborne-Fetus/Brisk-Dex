@@ -26,6 +26,50 @@ def patch_android_key_update(text):
     return replace_once(text, desktop + write, android + write, "Android native keys")
 
 
+def patch_android_mon_animation(text):
+    """Preserve the full ASLR sprite pointer for the front/back animation task."""
+    text = replace_once(text, '#include "global.h"',
+        '#include "global.h"\n#ifdef BRISK_ANDROID\n#include <string.h>\n#endif',
+        "Android animation pointer memcpy declaration")
+    field = "#define tSpeciesId data[5]"
+    text = replace_once(text, field, field + '''
+#ifdef BRISK_ANDROID
+// Task_HandleMonAnimation and its launchers only use slots 0 through 5.
+// memcpy avoids aliasing/alignment assumptions about the s16 task array.
+enum { MON_ANIM_POINTER_SLOT = 6 };
+_Static_assert(sizeof(gTasks[0].data) >= sizeof(struct Sprite *)
+    + MON_ANIM_POINTER_SLOT * sizeof(gTasks[0].data[0]),
+    "Pokemon animation task has no room for its native sprite pointer");
+
+static void SetAndroidMonAnimSprite(u8 taskId, struct Sprite *sprite)
+{
+    memcpy(&gTasks[taskId].data[MON_ANIM_POINTER_SLOT], &sprite, sizeof(sprite));
+}
+
+static struct Sprite *GetAndroidMonAnimSprite(u8 taskId)
+{
+    struct Sprite *sprite;
+    memcpy(&sprite, &gTasks[taskId].data[MON_ANIM_POINTER_SLOT], sizeof(sprite));
+    return sprite;
+}
+#endif''', "Android animation full-width task fields")
+    read = "    struct Sprite *sprite = ANIM_SPRITE(taskId);"
+    text = replace_once(text, read,
+        "#ifdef BRISK_ANDROID\n"
+        "    struct Sprite *sprite = GetAndroidMonAnimSprite(taskId);\n"
+        "#else\n" + read + "\n#endif", "Android animation pointer reader")
+    legacy = ("    gTasks[taskId].tPtrHi = (u32)(sprite) >> 16;\n"
+              "    gTasks[taskId].tPtrLo = (u32)(sprite);")
+    full = ("#ifdef BRISK_ANDROID\n"
+            "    SetAndroidMonAnimSprite(taskId, sprite);\n"
+            "#else\n" + legacy + "\n#endif")
+    if text.count(full) == 2:
+        return text
+    if text.count(full) != 0 or text.count(legacy) != 2:
+        raise RuntimeError("Android animation: expected front and back sprite task writers")
+    return text.replace(legacy, full)
+
+
 def patch(root):
     platform = root / "platform"
     path = platform / "video.c"
@@ -342,6 +386,9 @@ static inline uintptr_t BriskDecodePackedPointer(uint32_t word)
         "#define NUM_MUSIC_PLAYERS ((u16)gNumMusicPlayers)\n#define MAX_LINES ((u32)gMaxLines)\n#endif",
         "Android music counts")
     path.write_text(text)
+
+    path = root / "src" / "pokemon_animation.c"
+    path.write_text(patch_android_mon_animation(path.read_text()))
 
     print("Installed Brisk Android callbacks, ARM64 jumps and ASLR-safe packed script pointers.")
 
