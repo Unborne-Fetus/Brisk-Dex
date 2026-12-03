@@ -1,7 +1,7 @@
 {
   "native_commit": "bb3fd057061cdd7e6a9e79b76abb41924ee44ecc",
   "expansion_base": "e8bd1cd7b03fc032ea37e3ecd38b379b5d01a1e7",
-  "brisk_commit": "ac406344268e22b04f5c9ef1dc4d3dc8679d463f",
+  "brisk_commit": "f1148c0148a94ef2054d21381a9a52ff0cdfc118",
   "brisk_remote": "https://github.com/Unborne-Fetus/Pokemon-Brisk-Emerald.git",
   "expansion_remote": "https://github.com/rh-hideout/pokeemerald-expansion.git"
 }
