@@ -171,6 +171,69 @@ def patch_android_saved_object_scripts(text):
     return replace_once(text, before, after, "Android saved object-event script bounds")
 
 
+def patch_android_callnative_matcher(text):
+    """Compare the decoded function and the Android effect marker separately."""
+    before = ("    u32 callnativeFunc = (((((script[4] << 8) + script[3]) << 8) + "
+              "script[2]) << 8) + script[1];")
+    after = (
+        "#ifdef BRISK_ANDROID\n"
+        "    const u32 operand = T1_READ_32(script + 1);\n"
+        "    const uintptr_t nativeOperand = BRISK_DECODE_PACKED_PTR(operand);\n"
+        "    return nativeOperand != 0\n"
+        "        && script_tag_is_set(nativeOperand) == !!requestEffects\n"
+        "        && script_tag_strip(nativeOperand) == (uintptr_t)funcPtr;\n"
+        "#else\n" + before)
+    if "const uintptr_t nativeOperand" in text:
+        return text
+    text = replace_once(text, before, after, "Android callnative matcher")
+    return replace_once(text,
+        "    if (callnativeFunc == targetFunc)\n        return TRUE;\n    return FALSE;\n}",
+        "    if (callnativeFunc == targetFunc)\n        return TRUE;\n    return FALSE;\n#endif\n}",
+        "Android callnative legacy matcher")
+
+
+def patch_android_native_effect_operands(text):
+    """Emit the same low-bit marker that Android's native script ABI reads."""
+    before = r".4byte \func + ROM_SIZE"
+    after = (".ifdef BRISK_ANDROID_ASM\n"
+             "\t" r".4byte \func + 1" + "\n\t.else\n\t" + before + "\n\t.endif")
+    # The only marked operands in this file are callnative and gotonative.
+    if text.count(after) == 2:
+        return text
+    if text.count(before) != 2:
+        raise RuntimeError("Android script effect operand macros changed")
+    return text.replace(before, after)
+
+
+def patch_android_packed_pointer_readers(text):
+    anchor = "#define T1_READ_PTR(ptr) (u8 *) T1_READ_32(ptr)"
+    decoder = """#ifdef BRISK_ANDROID
+#include <stdint.h>
+extern const uintptr_t brisk_android_pointer_table[];
+extern const uintptr_t brisk_android_pointer_count;
+static inline uintptr_t BriskDecodePackedPointer(uint32_t word)
+{
+    if ((word & UINT32_C(0xf0000000)) == UINT32_C(0xf0000000))
+    {
+        uint32_t index = word & UINT32_C(0x0fffffff);
+        return index < brisk_android_pointer_count ? brisk_android_pointer_table[index] : 0;
+    }
+    return (uintptr_t)word;
+}
+#define BRISK_DECODE_PACKED_PTR(word) BriskDecodePackedPointer((uint32_t)(word))
+#else
+#define BRISK_DECODE_PACKED_PTR(word) (word)
+#endif
+#define T1_READ_PTR(ptr) (u8 *) BRISK_DECODE_PACKED_PTR(T1_READ_32(ptr))"""
+    text = replace_once(text, anchor, decoder, "Android packed script decoder")
+    text = replace_once(text, "#define T2_READ_PTR(ptr) (void *) T2_READ_32(ptr)",
+                        "#define T2_READ_PTR(ptr) (void *) BRISK_DECODE_PACKED_PTR(T2_READ_32(ptr))",
+                        "Android packed script pointer macro")
+    # Read the high byte as unsigned to avoid signed-shift UB for token tags.
+    text = text.replace("((ptr)[3] << 24)", "((u32)(ptr)[3] << 24)")
+    return text
+
+
 def patch(root):
     platform = root / "platform"
     path = platform / "video.c"
@@ -394,7 +457,7 @@ bool input_brisk_active(void) { return true; }
         "Android gift virtual origin")
     path.write_text(text)
     path = root / "asm" / "macros" / "event.inc"
-    text = path.read_text()
+    text = patch_android_native_effect_operands(path.read_text())
     def gift_virtual(match):
         body = match.group(0)
         return re.sub(r'^(\s*)\.4byte (\\\w+)$',
@@ -420,31 +483,7 @@ bool input_brisk_active(void) { return true; }
     # and virtual Mystery Gift offsets retain their numeric interpretation.
     path = root / "include" / "global.h"
     text = path.read_text()
-    anchor = "#define T1_READ_PTR(ptr) (u8 *) T1_READ_32(ptr)"
-    decoder = """#ifdef BRISK_ANDROID
-#include <stdint.h>
-extern const uintptr_t brisk_android_pointer_table[];
-extern const uintptr_t brisk_android_pointer_count;
-static inline uintptr_t BriskDecodePackedPointer(uint32_t word)
-{
-    if ((word & UINT32_C(0xf0000000)) == UINT32_C(0xf0000000))
-    {
-        uint32_t index = word & UINT32_C(0x0fffffff);
-        return index < brisk_android_pointer_count ? brisk_android_pointer_table[index] : 0;
-    }
-    return (uintptr_t)word;
-}
-#define BRISK_DECODE_PACKED_PTR(word) BriskDecodePackedPointer((uint32_t)(word))
-#else
-#define BRISK_DECODE_PACKED_PTR(word) (word)
-#endif
-#define T1_READ_PTR(ptr) (u8 *) BRISK_DECODE_PACKED_PTR(T1_READ_32(ptr))"""
-    text = replace_once(text, anchor, decoder, "Android packed script decoder")
-    text = replace_once(text, "#define T2_READ_PTR(ptr) (void *) T2_READ_32(ptr)",
-                        "#define T2_READ_PTR(ptr) (void *) BRISK_DECODE_PACKED_PTR(T2_READ_32(ptr))",
-                        "Android packed script pointer macro")
-    # Read the high byte as unsigned to avoid signed-shift UB for token tags.
-    text = text.replace("((ptr)[3] << 24)", "((u32)(ptr)[3] << 24)")
+    text = patch_android_packed_pointer_readers(text)
     path.write_text(text)
 
     path = root / "src" / "scrcmd.c"
@@ -459,6 +498,9 @@ static inline uintptr_t BriskDecodePackedPointer(uint32_t word)
     text = re.sub(r"(\((?:const\s+)?u8\s*\*\))ctx->data\[0\]",
                   r"\1BRISK_DECODE_PACKED_PTR(ctx->data[0])", text)
     path.write_text(text)
+
+    path = root / "src" / "script.c"
+    path.write_text(patch_android_callnative_matcher(path.read_text()))
 
     path = root / "src" / "battle_anim.c"
     text = path.read_text()
