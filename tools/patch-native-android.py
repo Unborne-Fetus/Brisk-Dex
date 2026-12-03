@@ -109,6 +109,50 @@ _Static_assert(sizeof(gTasks[0].data) >= sizeof(struct DoorGraphics *)
 ''' + writer + "\n#endif", "Android door full-width writers")
 
 
+def patch_android_task_followup(text):
+    """Store real Android TaskFunc values without using 16-bit task args."""
+    if "sBriskAndroidTaskFollowup" in text:
+        return text
+    for before, after, label in (
+        ("COMMON_DATA struct Task gTasks[NUM_TASKS] = {0};",
+         "COMMON_DATA struct Task gTasks[NUM_TASKS] = {0};\n"
+         "#ifdef BRISK_ANDROID\n"
+         "// Task data is a legacy 16-bit argument array, not pointer storage.\n"
+         "static TaskFunc sBriskAndroidTaskFollowup[NUM_TASKS];\n"
+         "#endif", "Android task followup storage"),
+        ("        gTasks[i].func = TaskDummy;",
+         "        gTasks[i].func = TaskDummy;\n#ifdef BRISK_ANDROID\n"
+         "        sBriskAndroidTaskFollowup[i] = NULL;\n#endif",
+         "Android task followup reset"),
+        ("            gTasks[i].func = func;",
+         "            gTasks[i].func = func;\n#ifdef BRISK_ANDROID\n"
+         "            sBriskAndroidTaskFollowup[i] = NULL;\n#endif",
+         "Android task followup slot reuse"),
+        ("void SetTaskFuncWithFollowupFunc(u8 taskId, TaskFunc func, TaskFunc followupFunc)\n{\n"
+         "    u8 followupFuncIndex = NUM_TASK_DATA - 2; // Should be const.\n",
+         "void SetTaskFuncWithFollowupFunc(u8 taskId, TaskFunc func, TaskFunc followupFunc)\n{\n"
+         "#ifdef BRISK_ANDROID\n"
+         "    sBriskAndroidTaskFollowup[taskId] = followupFunc;\n#else\n"
+         "    u8 followupFuncIndex = NUM_TASK_DATA - 2; // Should be const.\n",
+         "Android task followup setter"),
+        ("    gTasks[taskId].func = func;\n}",
+         "#endif\n    gTasks[taskId].func = func;\n}",
+         "Android task followup setter tail"),
+        ("    u8 followupFuncIndex = NUM_TASK_DATA - 2; // Should be const.\n\n"
+         "    gTasks[taskId].func = (TaskFunc)",
+         "#ifdef BRISK_ANDROID\n"
+         "    gTasks[taskId].func = sBriskAndroidTaskFollowup[taskId];\n#else\n"
+         "    u8 followupFuncIndex = NUM_TASK_DATA - 2; // Should be const.\n\n"
+         "    gTasks[taskId].func = (TaskFunc)",
+         "Android task followup switch"),
+        ("gTasks[taskId].data[followupFuncIndex + 1] << 16));\n}",
+         "gTasks[taskId].data[followupFuncIndex + 1] << 16));\n#endif\n}",
+         "Android task followup switch tail"),
+    ):
+        text = replace_once(text, before, after, label)
+    return text
+
+
 def patch(root):
     platform = root / "platform"
     path = platform / "video.c"
@@ -428,6 +472,9 @@ static inline uintptr_t BriskDecodePackedPointer(uint32_t word)
 
     path = root / "src" / "pokemon_animation.c"
     path.write_text(patch_android_mon_animation(path.read_text()))
+
+    path = root / "src" / "task.c"
+    path.write_text(patch_android_task_followup(path.read_text()))
 
     path = root / "src" / "field_door.c"
     path.write_text(patch_android_door_animation(path.read_text()))
