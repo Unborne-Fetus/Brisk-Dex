@@ -153,6 +153,24 @@ def patch_android_task_followup(text):
     return text
 
 
+def patch_android_saved_object_scripts(text):
+    """Restore map scripts without reading past the actual map templates."""
+    before = (
+        "    for (i = 0; i < OBJECT_EVENT_TEMPLATES_COUNT; i++)\n"
+        "        savObjTemplates[i].script = mapHeaderObjTemplates[i].script;")
+    after = (
+        "#ifdef BRISK_ANDROID\n"
+        "    // Save storage is fixed-size, but the map owns only objectEventCount entries.\n"
+        "    const u32 mapObjectScriptCount = gMapHeader.events->objectEventCount;\n"
+        "    for (i = 0; i < OBJECT_EVENT_TEMPLATES_COUNT; i++)\n"
+        "        savObjTemplates[i].script = mapHeaderObjTemplates != NULL\n"
+        "            && (u32)i < mapObjectScriptCount ? mapHeaderObjTemplates[i].script : NULL;\n"
+        "#else\n" + before + "\n#endif")
+    if "mapObjectScriptCount" in text:
+        return text
+    return replace_once(text, before, after, "Android saved object-event script bounds")
+
+
 def patch(root):
     platform = root / "platform"
     path = platform / "video.c"
@@ -472,6 +490,9 @@ static inline uintptr_t BriskDecodePackedPointer(uint32_t word)
 
     path = root / "src" / "pokemon_animation.c"
     path.write_text(patch_android_mon_animation(path.read_text()))
+
+    path = root / "src" / "overworld.c"
+    path.write_text(patch_android_saved_object_scripts(path.read_text()))
 
     path = root / "src" / "task.c"
     path.write_text(patch_android_task_followup(path.read_text()))
