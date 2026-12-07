@@ -95,6 +95,7 @@ HOST = r"""
 #include <dlfcn.h>
 #include <cassert>
 #include <thread>
+#include <atomic>
 #include <cstring>
 #include <cstdint>
 
@@ -104,6 +105,8 @@ extern "C" jlong JNI_METHOD(nativeReserve)(JNIEnv *,jclass);
 extern "C" jint JNI_METHOD(nativeRun)(JNIEnv *,jclass,jstring,jlong);
 extern "C" void JNI_METHOD(nativeStop)(JNIEnv *,jclass,jlong);
 extern "C" jboolean JNI_METHOD(nativeRunning)(JNIEnv *,jclass);
+extern "C" void JNI_METHOD(nativeKeys)(JNIEnv *,jclass,jint);
+extern "C" jint JNI_METHOD(nativeConfigure)(JNIEnv *,jclass,jint,jboolean,jboolean);
 
 static const char *get(JNIEnv *,jstring s,jboolean *) {
     return reinterpret_cast<const char *>(s);
@@ -123,6 +126,29 @@ int main() {
     char commit[]="1111111111111111111111111111111111111111", root[]="/isolated/test";
     jstring path=reinterpret_cast<jstring>(root);
     assert(JNI_METHOD(nativeProbe)(&env,nullptr,reinterpret_cast<jstring>(commit)));
+    // JNI tables are immutable and each worker gets its own synthetic JNIEnv.
+    // Simulate an idle Status/probe thread overlapping Android lifecycle calls.
+    std::atomic<unsigned> ready{0};
+    auto rendezvous=[&] {
+        ready.fetch_add(1);
+        while (ready.load()!=2) std::this_thread::yield();
+    };
+    std::thread prober([&] {
+        JNIEnv local{&ops};
+        rendezvous();
+        for (int i=0;i<1000;i++)
+            assert(JNI_METHOD(nativeProbe)(&local,nullptr,reinterpret_cast<jstring>(commit)));
+    });
+    std::thread lifecycle([&] {
+        JNIEnv local{&ops};
+        rendezvous();
+        for (int i=0;i<10000;i++) {
+            JNI_METHOD(nativeKeys)(&local,nullptr,0);
+            assert(JNI_METHOD(nativeConfigure)(&local,nullptr,1,JNI_FALSE,JNI_FALSE)==0);
+        }
+    });
+    prober.join();
+    lifecycle.join();
     auto *lib=dlopen("libbriskgame.so",RTLD_NOW);
     assert(lib);
     const auto hold=reinterpret_cast<void(*)()>(dlsym(lib,"mock_hold"));

@@ -13,7 +13,7 @@ pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 uint8_t frame[kBytes]={};
 uint64_t frame_sequence=0;
 void *engine_library=nullptr;
-const brisk_android_core_v1 *engine=nullptr;
+std::atomic<const brisk_android_core_v1 *> engine{nullptr};
 std::atomic<bool> running{false};
 // Access to generations and adapter initialization is protected by lock.
 uint64_t next_generation=0;
@@ -51,8 +51,8 @@ std::string probe(const char *commit) {
      !candidate->source_commit || strcmp(candidate->source_commit,commit) ||
      !candidate->run || !candidate->stop || !candidate->input || !candidate->configure)
     return "The game library does not match the Windows Brisk source revision and Android engine API.";
-  engine=candidate;
   prepare_run=prepare;
+  engine.store(candidate,std::memory_order_release);
   return {};
 }
 }
@@ -71,7 +71,7 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_com_briskemerald_briskdex_BriskNativeGamePlugin_nativeReserve(JNIEnv *,jclass){
   pthread_mutex_lock(&lock);
   jlong token=0;
-  if(engine && !launch_generation){
+  if(engine.load(std::memory_order_relaxed) && !launch_generation){
     if(++next_generation==0)++next_generation;
     launch_generation=next_generation;
     token=static_cast<jlong>(launch_generation);
@@ -84,7 +84,7 @@ Java_com_briskemerald_briskdex_BriskNativeGamePlugin_nativeRun(JNIEnv *env,jclas
   const auto generation=static_cast<uint64_t>(token);
   const char *dir=save_dir?env->GetStringUTFChars(save_dir,nullptr):nullptr;
   pthread_mutex_lock(&lock);
-  const auto *active=engine;
+  const auto *active=engine.load(std::memory_order_acquire);
   if(!generation || launch_generation!=generation || running.load()){
     pthread_mutex_unlock(&lock);
     if(dir)env->ReleaseStringUTFChars(save_dir,dir);
@@ -113,8 +113,9 @@ Java_com_briskemerald_briskdex_BriskNativeGamePlugin_nativeStop(JNIEnv *,jclass,
   pthread_mutex_lock(&lock);
   if(generation && launch_generation==generation){
     if(running.load()){
-      engine->input(0);
-      engine->stop();
+      const auto *active=engine.load(std::memory_order_relaxed);
+      active->input(0);
+      active->stop();
     }else{
       launch_generation=0;
     }
@@ -127,12 +128,12 @@ Java_com_briskemerald_briskdex_BriskNativeGamePlugin_nativeRunning(JNIEnv *,jcla
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_briskemerald_briskdex_BriskNativeGamePlugin_nativeKeys(JNIEnv *,jclass,jint keys){
-  const auto *active=engine;
+  const auto *active=engine.load(std::memory_order_acquire);
   if(active && running.load() && keys>=0 && keys<=1023)active->input(static_cast<uint16_t>(keys));
 }
 extern "C" JNIEXPORT jint JNICALL
 Java_com_briskemerald_briskdex_BriskNativeGamePlugin_nativeConfigure(JNIEnv *,jclass,jint speed,jboolean paused,jboolean muted){
-  const auto *active=engine;
+  const auto *active=engine.load(std::memory_order_acquire);
   if(!active || speed<0 || speed>4)return -1;
   return active->configure(speed,paused?1:0,muted?1:0);
 }
