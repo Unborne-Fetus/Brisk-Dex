@@ -3288,10 +3288,10 @@ function loadNativeProfile(slot){
   document.getElementById('native-profile-status').textContent='Slot '+(slot+1)+' — '+save.trainer.name+' · Difficulty: '+difficulty+' · Randomizer: '+(randomized?'On':'Off')+' · Read-only saved-game snapshot';
   renderAll();return true;
 }
-async function refreshNativeProfiles(explicit=false){
+async function refreshNativeProfiles(explicit=false,restoredState=null){
   if(!explicit&&(sourceBusy||saveSource!=='integrated'))return false;
   if(!window.briskDexAPI?.getNativeGameProfiles)return false;
-  const state=await window.briskDexAPI.getNativeGameProfiles();
+  const state=restoredState??await window.briskDexAPI.getNativeGameProfiles();
   const panel=document.getElementById('native-profile-panel');
   if(!state?.available){
     if(state?.error||state?.reason)document.getElementById('native-profile-status').textContent=state.error||state.reason;
@@ -6846,6 +6846,7 @@ async function refreshGameSlotPicker(){
     for(let i=0;i<5;i++)picker.options[i].textContent='Slot '+(i+1)+(state.profiles[i]?.occupied?' (saved)':' (new game)');
     picker.value=String(state.activeSlot??0);
     picker.disabled=!nativeEngineReady||nativeRunning;
+    return state;
   }finally{gameSlotBusy=false;}
 }
 document.getElementById('native-game-slot').addEventListener('change',async e=>{
@@ -6955,10 +6956,25 @@ document.addEventListener('keydown',event=>{
   }
 },true);
 for(const action of ['backup','restore'])document.getElementById('native-game-'+action).addEventListener('click',async()=>{
+  const status=document.getElementById('native-game-status');
   try{
     const result=await window.briskDexAPI?.[action==='backup'?'backupNativeSaves':'restoreNativeSaves']?.();
-    if(result&&!result.canceled)document.getElementById('native-game-status').textContent=result.ok?result.message:result.error;
-  }catch(error){document.getElementById('native-game-status').textContent=error.message;}
+    if(!result||result.canceled)return;
+    if(action==='restore'&&result.ok){
+      try{
+        const state=await refreshGameSlotPicker();
+        if(state?.available&&saveSource==='integrated'&&!sourceBusy){
+          nativeActiveSlot=state.activeSlot??0;
+          const loaded=await refreshNativeProfiles(false,state);
+          if(!loaded&&saveSource==='integrated'&&!sourceBusy)showNoSourceSave();
+        }
+      }catch(error){
+        status.textContent=result.message+' The profiles could not be refreshed: '+error.message;
+        return;
+      }
+    }
+    status.textContent=result.ok?result.message:result.error;
+  }catch(error){status.textContent=error.message;}
 });
 document.querySelectorAll('#native-touch-keys [data-native-key]').forEach(btn=>{
   const bit=Number(btn.dataset.nativeKey);
