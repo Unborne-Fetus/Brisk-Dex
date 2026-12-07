@@ -60,6 +60,18 @@ if(BRISK_NATIVE_ANDROID_ARCHIVE)
     else()
       message(FATAL_ERROR "SDL2 source did not create a linkable Android SDL2 target")
     endif()
+    # Capacitor hosts Brisk and does not initialize SDLActivity/SDLAudioManager.
+    # SDL 2.30's native audio thread unconditionally calls the Java-only
+    # priority hook even on OpenSL ES/AAudio. Keep the native audio device and
+    # replace only that optional scheduling request with SDL's native API.
+    get_target_property(BRISK_SDL2_REAL_TARGET ${BRISK_SDL2_TARGET} ALIASED_TARGET)
+    if(NOT BRISK_SDL2_REAL_TARGET)
+      set(BRISK_SDL2_REAL_TARGET ${BRISK_SDL2_TARGET})
+    endif()
+    target_sources(${BRISK_SDL2_REAL_TARGET} PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/src/sdl_audio_priority_android.c")
+    target_link_options(${BRISK_SDL2_REAL_TARGET} PRIVATE
+      "-Wl,--wrap=Android_JNI_AudioSetThreadPriority")
   elseif(BRISK_ANDROID_SDL2_LIBRARY)
     if(NOT EXISTS "${BRISK_ANDROID_SDL2_LIBRARY}")
       message(FATAL_ERROR "SDL2 Android library does not exist")

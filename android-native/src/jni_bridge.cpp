@@ -15,6 +15,11 @@ uint64_t frame_sequence=0;
 void *engine_library=nullptr;
 const brisk_android_core_v1 *engine=nullptr;
 std::atomic<bool> running{false};
+// Access to generations and adapter initialization is protected by lock.
+uint64_t next_generation=0;
+uint64_t launch_generation=0;
+using prepare_run_fn=void (*)();
+prepare_run_fn prepare_run=nullptr;
 
 void receiveFrame(const uint16_t *pixels,void *) {
   if(!pixels)return;
@@ -37,7 +42,9 @@ std::string probe(const char *commit) {
     }
   }
   const auto entry=reinterpret_cast<brisk_android_core_entry>(dlsym(engine_library,"brisk_android_core_v1_entry"));
-  if(!entry)return "The native game has no compatible Android interface.";
+  const auto prepare=reinterpret_cast<prepare_run_fn>(
+      dlsym(engine_library,"brisk_android_core_prepare_run"));
+  if(!entry || !prepare)return "The native game has no compatible Android interface.";
   const auto *candidate=entry();
   if(!candidate || candidate->abi_version!=BRISK_ANDROID_CORE_ABI ||
      !candidate->profile || strcmp(candidate->profile,"brisk") ||
@@ -45,6 +52,7 @@ std::string probe(const char *commit) {
      !candidate->run || !candidate->stop || !candidate->input || !candidate->configure)
     return "The game library does not match the Windows Brisk source revision and Android engine API.";
   engine=candidate;
+  prepare_run=prepare;
   return {};
 }
 }
@@ -59,31 +67,59 @@ Java_com_briskemerald_briskdex_BriskNativeGamePlugin_nativeProbe(JNIEnv *env,jcl
   env->ReleaseStringUTFChars(commit,expected);
   return env->NewStringUTF(result.c_str());
 }
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_briskemerald_briskdex_BriskNativeGamePlugin_nativeReserve(JNIEnv *,jclass){
+  pthread_mutex_lock(&lock);
+  jlong token=0;
+  if(engine && !launch_generation){
+    if(++next_generation==0)++next_generation;
+    launch_generation=next_generation;
+    token=static_cast<jlong>(launch_generation);
+  }
+  pthread_mutex_unlock(&lock);
+  return token;
+}
 extern "C" JNIEXPORT jint JNICALL
-Java_com_briskemerald_briskdex_BriskNativeGamePlugin_nativeRun(JNIEnv *env,jclass,jstring save_dir){
-  if(!save_dir)return -1;
-  const char *dir=env->GetStringUTFChars(save_dir,nullptr);
-  if(!dir)return -1;
+Java_com_briskemerald_briskdex_BriskNativeGamePlugin_nativeRun(JNIEnv *env,jclass,jstring save_dir,jlong token){
+  const auto generation=static_cast<uint64_t>(token);
+  const char *dir=save_dir?env->GetStringUTFChars(save_dir,nullptr):nullptr;
   pthread_mutex_lock(&lock);
   const auto *active=engine;
-  if(!active || running.exchange(true)){
+  if(!generation || launch_generation!=generation || running.load()){
     pthread_mutex_unlock(&lock);
-    env->ReleaseStringUTFChars(save_dir,dir);
-    return -2;
+    if(dir)env->ReleaseStringUTFChars(save_dir,dir);
+    return 0; // Canceled or stale launch. Do not activate the engine.
   }
+  if(!dir){
+    launch_generation=0;
+    pthread_mutex_unlock(&lock);
+    return -1;
+  }
+  prepare_run();
   frame_sequence=0;
+  running.store(true);
   pthread_mutex_unlock(&lock);
   const int status=active->run(dir,receiveFrame,nullptr);
   pthread_mutex_lock(&lock);
   running.store(false);
+  launch_generation=0;
   pthread_mutex_unlock(&lock);
   env->ReleaseStringUTFChars(save_dir,dir);
   return status;
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_briskemerald_briskdex_BriskNativeGamePlugin_nativeStop(JNIEnv *,jclass){
-  const auto *active=engine;
-  if(running.load() && active){active->input(0);active->stop();}
+Java_com_briskemerald_briskdex_BriskNativeGamePlugin_nativeStop(JNIEnv *,jclass,jlong token){
+  const auto generation=static_cast<uint64_t>(token);
+  pthread_mutex_lock(&lock);
+  if(generation && launch_generation==generation){
+    if(running.load()){
+      engine->input(0);
+      engine->stop();
+    }else{
+      launch_generation=0;
+    }
+  }
+  pthread_mutex_unlock(&lock);
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_briskemerald_briskdex_BriskNativeGamePlugin_nativeRunning(JNIEnv *,jclass){

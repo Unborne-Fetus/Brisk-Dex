@@ -14,6 +14,243 @@ def replace_once(text, before, after, label):
         raise RuntimeError(f"{label}: pinned native source mismatch ({count} anchors)")
     return text.replace(before, after)
 
+def patch_android_key_update(text):
+    """Select the Android input mask without losing the shared KEYINPUT write."""
+    desktop = '''    const uint16_t keys = state.source == INPUT_SOURCE_HOST ? read_host_keys()
+        : brisk_reader_started ? (uint16_t)SDL_AtomicGet(&brisk_keys) : state.script_keys;'''
+    write = "\n    write_keyinput(overlay_game_keys(keys));"
+    android = '''#ifdef BRISK_ANDROID
+    const uint16_t keys = state.source == INPUT_SOURCE_HOST ? read_host_keys() : brisk_android_keymask();
+#else
+''' + desktop + "\n#endif"
+    return replace_once(text, desktop + write, android + write, "Android native keys")
+
+
+def patch_android_mon_animation(text):
+    """Preserve the full ASLR sprite pointer for the front/back animation task."""
+    text = replace_once(text, '#include "global.h"',
+        '#include "global.h"\n#ifdef BRISK_ANDROID\n#include <string.h>\n#endif',
+        "Android animation pointer memcpy declaration")
+    field = "#define tSpeciesId data[5]"
+    text = replace_once(text, field, field + '''
+#ifdef BRISK_ANDROID
+// Task_HandleMonAnimation and its launchers only use slots 0 through 5.
+// memcpy avoids aliasing/alignment assumptions about the s16 task array.
+enum { MON_ANIM_POINTER_SLOT = 6 };
+_Static_assert(sizeof(gTasks[0].data) >= sizeof(struct Sprite *)
+    + MON_ANIM_POINTER_SLOT * sizeof(gTasks[0].data[0]),
+    "Pokemon animation task has no room for its native sprite pointer");
+
+static void SetAndroidMonAnimSprite(u8 taskId, struct Sprite *sprite)
+{
+    memcpy(&gTasks[taskId].data[MON_ANIM_POINTER_SLOT], &sprite, sizeof(sprite));
+}
+
+static struct Sprite *GetAndroidMonAnimSprite(u8 taskId)
+{
+    struct Sprite *sprite;
+    memcpy(&sprite, &gTasks[taskId].data[MON_ANIM_POINTER_SLOT], sizeof(sprite));
+    return sprite;
+}
+#endif''', "Android animation full-width task fields")
+    read = "    struct Sprite *sprite = ANIM_SPRITE(taskId);"
+    text = replace_once(text, read,
+        "#ifdef BRISK_ANDROID\n"
+        "    struct Sprite *sprite = GetAndroidMonAnimSprite(taskId);\n"
+        "#else\n" + read + "\n#endif", "Android animation pointer reader")
+    legacy = ("    gTasks[taskId].tPtrHi = (u32)(sprite) >> 16;\n"
+              "    gTasks[taskId].tPtrLo = (u32)(sprite);")
+    full = ("#ifdef BRISK_ANDROID\n"
+            "    SetAndroidMonAnimSprite(taskId, sprite);\n"
+            "#else\n" + legacy + "\n#endif")
+    if text.count(full) == 2:
+        return text
+    if text.count(full) != 0 or text.count(legacy) != 2:
+        raise RuntimeError("Android animation: expected front and back sprite task writers")
+    return text.replace(legacy, full)
+
+
+def patch_android_door_animation(text):
+    """Keep both door-animation pointers intact under Android ARM64 ASLR."""
+    text = replace_once(text, '#include "global.h"',
+        '#include "global.h"\n#ifdef BRISK_ANDROID\n#include <string.h>\n#endif',
+        "Android door pointer memcpy declaration")
+    field = "#define tY data[7]"
+    text = replace_once(text, field, field + '''
+#ifdef BRISK_ANDROID
+// Door task state uses slots 0 through 7; the remaining two 4-halfword
+// slots carry the native pointers without changing the common task layout.
+enum { ANDROID_DOOR_FRAMES_SLOT = 8, ANDROID_DOOR_GFX_SLOT = 12 };
+_Static_assert(sizeof(struct DoorAnimFrame *) <=
+    (ANDROID_DOOR_GFX_SLOT - ANDROID_DOOR_FRAMES_SLOT) * sizeof(gTasks[0].data[0]),
+    "Door task frame pointer would overlap the graphics pointer");
+_Static_assert(sizeof(gTasks[0].data) >= sizeof(struct DoorGraphics *)
+    + ANDROID_DOOR_GFX_SLOT * sizeof(gTasks[0].data[0]),
+    "Door task has no room for its native graphics pointer");
+#endif''', "Android door full-width task fields")
+    reader = (
+        "    struct DoorAnimFrame *frames = (struct DoorAnimFrame *)(tFramesHi << 16 | tFramesLo);\n"
+        "    struct DoorGraphics *gfx = (struct DoorGraphics *)(tGfxHi << 16 | tGfxLo);")
+    text = replace_once(text, reader, '''#ifdef BRISK_ANDROID
+    struct DoorAnimFrame *frames;
+    struct DoorGraphics *gfx;
+    memcpy(&frames, &data[ANDROID_DOOR_FRAMES_SLOT], sizeof(frames));
+    memcpy(&gfx, &data[ANDROID_DOOR_GFX_SLOT], sizeof(gfx));
+#else
+''' + reader + "\n#endif", "Android door full-width readers")
+    writer = ("        tFramesLo = (u32)frames;\n"
+              "        tFramesHi = (u32)frames >> 16;\n\n"
+              "        tGfxLo = (u32)gfx;\n"
+              "        tGfxHi = (u32)gfx >> 16;")
+    return replace_once(text, writer, '''#ifdef BRISK_ANDROID
+        memcpy(&data[ANDROID_DOOR_FRAMES_SLOT], &frames, sizeof(frames));
+        memcpy(&data[ANDROID_DOOR_GFX_SLOT], &gfx, sizeof(gfx));
+#else
+''' + writer + "\n#endif", "Android door full-width writers")
+
+
+def patch_android_task_followup(text):
+    """Store real Android TaskFunc values without using 16-bit task args."""
+    if "sBriskAndroidTaskFollowup" in text:
+        return text
+    for before, after, label in (
+        ("COMMON_DATA struct Task gTasks[NUM_TASKS] = {0};",
+         "COMMON_DATA struct Task gTasks[NUM_TASKS] = {0};\n"
+         "#ifdef BRISK_ANDROID\n"
+         "// Task data is a legacy 16-bit argument array, not pointer storage.\n"
+         "static TaskFunc sBriskAndroidTaskFollowup[NUM_TASKS];\n"
+         "#endif", "Android task followup storage"),
+        ("        gTasks[i].func = TaskDummy;",
+         "        gTasks[i].func = TaskDummy;\n#ifdef BRISK_ANDROID\n"
+         "        sBriskAndroidTaskFollowup[i] = NULL;\n#endif",
+         "Android task followup reset"),
+        ("            gTasks[i].func = func;",
+         "            gTasks[i].func = func;\n#ifdef BRISK_ANDROID\n"
+         "            sBriskAndroidTaskFollowup[i] = NULL;\n#endif",
+         "Android task followup slot reuse"),
+        ("void SetTaskFuncWithFollowupFunc(u8 taskId, TaskFunc func, TaskFunc followupFunc)\n{\n"
+         "    u8 followupFuncIndex = NUM_TASK_DATA - 2; // Should be const.\n",
+         "void SetTaskFuncWithFollowupFunc(u8 taskId, TaskFunc func, TaskFunc followupFunc)\n{\n"
+         "#ifdef BRISK_ANDROID\n"
+         "    sBriskAndroidTaskFollowup[taskId] = followupFunc;\n#else\n"
+         "    u8 followupFuncIndex = NUM_TASK_DATA - 2; // Should be const.\n",
+         "Android task followup setter"),
+        ("    gTasks[taskId].func = func;\n}",
+         "#endif\n    gTasks[taskId].func = func;\n}",
+         "Android task followup setter tail"),
+        ("    u8 followupFuncIndex = NUM_TASK_DATA - 2; // Should be const.\n\n"
+         "    gTasks[taskId].func = (TaskFunc)",
+         "#ifdef BRISK_ANDROID\n"
+         "    gTasks[taskId].func = sBriskAndroidTaskFollowup[taskId];\n#else\n"
+         "    u8 followupFuncIndex = NUM_TASK_DATA - 2; // Should be const.\n\n"
+         "    gTasks[taskId].func = (TaskFunc)",
+         "Android task followup switch"),
+        ("gTasks[taskId].data[followupFuncIndex + 1] << 16));\n}",
+         "gTasks[taskId].data[followupFuncIndex + 1] << 16));\n#endif\n}",
+         "Android task followup switch tail"),
+    ):
+        text = replace_once(text, before, after, label)
+    return text
+
+
+def patch_android_saved_object_scripts(text):
+    """Restore map scripts without reading past the actual map templates."""
+    before = (
+        "    for (i = 0; i < OBJECT_EVENT_TEMPLATES_COUNT; i++)\n"
+        "        savObjTemplates[i].script = mapHeaderObjTemplates[i].script;")
+    after = (
+        "#ifdef BRISK_ANDROID\n"
+        "    // Save storage is fixed-size, but the map owns only objectEventCount entries.\n"
+        "    const u32 mapObjectScriptCount = gMapHeader.events->objectEventCount;\n"
+        "    for (i = 0; i < OBJECT_EVENT_TEMPLATES_COUNT; i++)\n"
+        "    {\n"
+        "        const struct ObjectEventTemplate *source = NULL;\n"
+        "        if (mapHeaderObjTemplates != NULL && (u32)i < mapObjectScriptCount)\n"
+        "        {\n"
+        "            source = &mapHeaderObjTemplates[i];\n"
+        "            if (source->kind == OBJ_KIND_CLONE)\n"
+        "            {\n"
+        "                // A clone marker contains coordinates and target IDs, not its script.\n"
+        "                const struct MapHeader *target = Overworld_GetMapHeaderByGroupAndId(\n"
+        "                    source->targetMapGroup, source->targetMapNum);\n"
+        "                source = target != NULL && target->events != NULL\n"
+        "                    && target->events->objectEvents != NULL\n"
+        "                    ? FindObjectEventTemplateByLocalId(source->targetLocalId,\n"
+        "                        target->events->objectEvents, target->events->objectEventCount)\n"
+        "                    : NULL;\n"
+        "            }\n"
+        "        }\n"
+        "        savObjTemplates[i].script = source != NULL ? source->script : NULL;\n"
+        "    }\n"
+        "#else\n" + before + "\n#endif")
+    if "mapObjectScriptCount" in text:
+        return text
+    return replace_once(text, before, after, "Android saved object-event script bounds")
+
+
+def patch_android_callnative_matcher(text):
+    """Compare the decoded function and the Android effect marker separately."""
+    before = ("    u32 callnativeFunc = (((((script[4] << 8) + script[3]) << 8) + "
+              "script[2]) << 8) + script[1];")
+    after = (
+        "#ifdef BRISK_ANDROID\n"
+        "    const u32 operand = T1_READ_32(script + 1);\n"
+        "    const uintptr_t nativeOperand = BRISK_DECODE_PACKED_PTR(operand);\n"
+        "    return nativeOperand != 0\n"
+        "        && script_tag_is_set(nativeOperand) == !!requestEffects\n"
+        "        && script_tag_strip(nativeOperand) == (uintptr_t)funcPtr;\n"
+        "#else\n" + before)
+    if "const uintptr_t nativeOperand" in text:
+        return text
+    text = replace_once(text, before, after, "Android callnative matcher")
+    return replace_once(text,
+        "    if (callnativeFunc == targetFunc)\n        return TRUE;\n    return FALSE;\n}",
+        "    if (callnativeFunc == targetFunc)\n        return TRUE;\n    return FALSE;\n#endif\n}",
+        "Android callnative legacy matcher")
+
+
+def patch_android_native_effect_operands(text):
+    """Emit the same low-bit marker that Android's native script ABI reads."""
+    before = r".4byte \func + ROM_SIZE"
+    after = (".ifdef BRISK_ANDROID_ASM\n"
+             "\t" r".4byte \func + 1" + "\n\t.else\n\t" + before + "\n\t.endif")
+    # The only marked operands in this file are callnative and gotonative.
+    if text.count(after) == 2:
+        return text
+    if text.count(before) != 2:
+        raise RuntimeError("Android script effect operand macros changed")
+    return text.replace(before, after)
+
+
+def patch_android_packed_pointer_readers(text):
+    anchor = "#define T1_READ_PTR(ptr) (u8 *) T1_READ_32(ptr)"
+    decoder = """#ifdef BRISK_ANDROID
+#include <stdint.h>
+extern const uintptr_t brisk_android_pointer_table[];
+extern const uintptr_t brisk_android_pointer_count;
+static inline uintptr_t BriskDecodePackedPointer(uint32_t word)
+{
+    if ((word & UINT32_C(0xf0000000)) == UINT32_C(0xf0000000))
+    {
+        uint32_t index = word & UINT32_C(0x0fffffff);
+        return index < brisk_android_pointer_count ? brisk_android_pointer_table[index] : 0;
+    }
+    return (uintptr_t)word;
+}
+#define BRISK_DECODE_PACKED_PTR(word) BriskDecodePackedPointer((uint32_t)(word))
+#else
+#define BRISK_DECODE_PACKED_PTR(word) (word)
+#endif
+#define T1_READ_PTR(ptr) (u8 *) BRISK_DECODE_PACKED_PTR(T1_READ_32(ptr))"""
+    text = replace_once(text, anchor, decoder, "Android packed script decoder")
+    text = replace_once(text, "#define T2_READ_PTR(ptr) (void *) T2_READ_32(ptr)",
+                        "#define T2_READ_PTR(ptr) (void *) BRISK_DECODE_PACKED_PTR(T2_READ_32(ptr))",
+                        "Android packed script pointer macro")
+    # Read the high byte as unsigned to avoid signed-shift UB for token tags.
+    text = text.replace("((ptr)[3] << 24)", "((u32)(ptr)[3] << 24)")
+    return text
+
+
 def patch(root):
     platform = root / "platform"
     path = platform / "video.c"
@@ -51,15 +288,7 @@ bool input_brisk_active(void) { return true; }
 ''' + base + '''
 #endif'''
     text = replace_once(text, base, android, "Android native control options")
-    base = '''    const uint16_t keys = state.source == INPUT_SOURCE_HOST ? read_host_keys()
-        : brisk_reader_started ? (uint16_t)SDL_AtomicGet(&brisk_keys) : state.script_keys;
-    write_keyinput(overlay_game_keys(keys));'''
-    android = '''#ifdef BRISK_ANDROID
-    const uint16_t keys = state.source == INPUT_SOURCE_HOST ? read_host_keys() : brisk_android_keymask();
-#else
-''' + base + '''
-#endif'''
-    text = replace_once(text, base, android, "Android native keys")
+    text = patch_android_key_update(text)
     path.write_text(text)
 
     # The existing desktop frame stream pauses before its frame step hook.
@@ -209,9 +438,11 @@ bool input_brisk_active(void) { return true; }
     path = root / "asm" / "macros" / "field_effect_script.inc"
     text = path.read_text()
     import re
-    text = re.sub(r'^(\s*)\.4byte (\\\w+)$',
-                  lambda m: m[1] + '.ifdef BRISK_ANDROID_ASM\n\t.8byte ' + m[2] +
-                  '\n\t.else\n\t.4byte ' + m[2] + '\n\t.endif', text, flags=re.M)
+    # Do not rewrite the retained desktop .4byte inside our own branch.
+    if '.ifdef BRISK_ANDROID_ASM' not in text:
+        text = re.sub(r'^(\s*)\.4byte (\\\w+)$',
+                      lambda m: m[1] + '.ifdef BRISK_ANDROID_ASM\n\t.8byte ' + m[2] +
+                      '\n\t.else\n\t.4byte ' + m[2] + '\n\t.endif', text, flags=re.M)
     path.write_text(text)
     path = root / "src" / "field_effect.c"
     text = path.read_text()
@@ -241,22 +472,21 @@ bool input_brisk_active(void) { return true; }
     path = root / "data" / "mystery_gift.s"
     text = path.read_text()
     text = replace_once(text, '\t.section .rodata\n',
-        '\t.section .rodata\n#ifdef BRISK_ANDROID\nBriskGiftVirtualBase:\n#endif\n',
+        '\t.section .rodata\n#ifdef BRISK_ANDROID\n\t.set BRISK_ANDROID_GIFT, 1\nBriskGiftVirtualBase:\n#endif\n',
         "Android gift virtual origin")
     path.write_text(text)
     path = root / "asm" / "macros" / "event.inc"
-    text = path.read_text()
+    text = patch_android_native_effect_operands(path.read_text())
     def gift_virtual(match):
         body = match.group(0)
+        if '.ifdef BRISK_ANDROID_GIFT' in body:
+            return body
         return re.sub(r'^(\s*)\.4byte (\\\w+)$',
                       lambda m: m[1] + '.ifdef BRISK_ANDROID_GIFT\n\t.4byte ' + m[2] +
                       ' - BriskGiftVirtualBase\n\t.else\n\t.4byte ' + m[2] +
                       '\n\t.endif', body, flags=re.M)
     text = re.sub(r'(?m)^\s*\.macro (?:setvaddress|vgoto|vcall|vgoto_if|vcall_if|vmessage|vbuffermessage|vbufferstring)\b[^\n]*\n[\s\S]*?^\s*\.endm',
                   gift_virtual, text)
-    path.write_text(text)
-    path = root / "data" / "mystery_gift.s"
-    text = path.read_text().replace('BriskGiftVirtualBase:', '\t.set BRISK_ANDROID_GIFT, 1\nBriskGiftVirtualBase:')
     path.write_text(text)
     path = root / "src" / "scrcmd.c"
     text = path.read_text()
@@ -271,50 +501,32 @@ bool input_brisk_active(void) { return true; }
     # and virtual Mystery Gift offsets retain their numeric interpretation.
     path = root / "include" / "global.h"
     text = path.read_text()
-    anchor = "#define T1_READ_PTR(ptr) (u8 *) T1_READ_32(ptr)"
-    decoder = """#ifdef BRISK_ANDROID
-#include <stdint.h>
-extern const uintptr_t brisk_android_pointer_table[];
-extern const uintptr_t brisk_android_pointer_count;
-static inline uintptr_t BriskDecodePackedPointer(uint32_t word)
-{
-    if ((word & UINT32_C(0xf0000000)) == UINT32_C(0xf0000000))
-    {
-        uint32_t index = word & UINT32_C(0x0fffffff);
-        return index < brisk_android_pointer_count ? brisk_android_pointer_table[index] : 0;
-    }
-    return (uintptr_t)word;
-}
-#define BRISK_DECODE_PACKED_PTR(word) BriskDecodePackedPointer((uint32_t)(word))
-#else
-#define BRISK_DECODE_PACKED_PTR(word) (word)
-#endif
-#define T1_READ_PTR(ptr) (u8 *) BRISK_DECODE_PACKED_PTR(T1_READ_32(ptr))"""
-    text = replace_once(text, anchor, decoder, "Android packed script decoder")
-    text = replace_once(text, "#define T2_READ_PTR(ptr) (void *) T2_READ_32(ptr)",
-                        "#define T2_READ_PTR(ptr) (void *) BRISK_DECODE_PACKED_PTR(T2_READ_32(ptr))",
-                        "Android packed script pointer macro")
-    # Read the high byte as unsigned to avoid signed-shift UB for token tags.
-    text = text.replace("((ptr)[3] << 24)", "((u32)(ptr)[3] << 24)")
+    text = patch_android_packed_pointer_readers(text)
     path.write_text(text)
 
     path = root / "src" / "scrcmd.c"
     text = path.read_text()
     # Explicit casts are pointer operands. Do not change numeric ScriptReadWord
     # calls or the saved-script virtual-address expressions.
-    text, casts = re.subn(
-        r"(\((?:(?:const\s+)?(?:u8|void)\s*\*|NativeFunc|bool8\s*\(\*\)\(void\))\))\s*ScriptReadWord\(ctx\)",
+    cast_pattern = r"(\((?:(?:const\s+)?(?:u8|void)\s*\*|NativeFunc|bool8\s*\(\*\)\(void\))\))"
+    already = len(re.findall(cast_pattern + r"\s*BRISK_DECODE_PACKED_PTR\(ScriptReadWord\(ctx\)\)", text))
+    text, casts = re.subn(cast_pattern + r"\s*ScriptReadWord\(ctx\)",
         r"\1BRISK_DECODE_PACKED_PTR(ScriptReadWord(ctx))", text)
-    if casts < 20:
-        raise RuntimeError(f"Android event pointer reader mismatch ({casts})")
+    if (already and casts) or max(already, casts) < 20:
+        raise RuntimeError(f"Android event pointer reader mismatch (unpatched={casts}, patched={already})")
     text = re.sub(r"(\((?:const\s+)?u8\s*\*\))ctx->data\[0\]",
                   r"\1BRISK_DECODE_PACKED_PTR(ctx->data[0])", text)
     path.write_text(text)
 
+    path = root / "src" / "script.c"
+    path.write_text(patch_android_callnative_matcher(path.read_text()))
+
     path = root / "src" / "battle_anim.c"
     text = path.read_text()
-    text = text.replace("T2_READ_32(sBattleAnimScriptPtr)",
-                        "BRISK_DECODE_PACKED_PTR(T2_READ_32(sBattleAnimScriptPtr))")
+    raw = "T2_READ_32(sBattleAnimScriptPtr)"
+    tagged = "BRISK_DECODE_PACKED_PTR(T2_READ_32(sBattleAnimScriptPtr))"
+    if tagged not in text:
+        text = text.replace(raw, tagged)
     path.write_text(text)
 
     path = root / "src" / "battle_setup.c"
@@ -338,6 +550,18 @@ static inline uintptr_t BriskDecodePackedPointer(uint32_t word)
         "#define NUM_MUSIC_PLAYERS ((u16)gNumMusicPlayers)\n#define MAX_LINES ((u32)gMaxLines)\n#endif",
         "Android music counts")
     path.write_text(text)
+
+    path = root / "src" / "pokemon_animation.c"
+    path.write_text(patch_android_mon_animation(path.read_text()))
+
+    path = root / "src" / "overworld.c"
+    path.write_text(patch_android_saved_object_scripts(path.read_text()))
+
+    path = root / "src" / "task.c"
+    path.write_text(patch_android_task_followup(path.read_text()))
+
+    path = root / "src" / "field_door.c"
+    path.write_text(patch_android_door_animation(path.read_text()))
 
     print("Installed Brisk Android callbacks, ARM64 jumps and ASLR-safe packed script pointers.")
 

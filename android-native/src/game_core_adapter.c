@@ -53,15 +53,19 @@ int brisk_android_frame_step(void *context)
         nanosleep(&nap, NULL);
     return atomic_load_explicit(&quit, memory_order_acquire) ? 1 : 0;
 }
+/* JNI calls this under the launch lock, before exposing the new generation
+ * as active. Once visible, only Stop may change quit until the next launch. */
+__attribute__((visibility("default")))
+void brisk_android_core_prepare_run(void)
+{
+    atomic_store_explicit(&quit, false, memory_order_release);
+}
 static int core_run(const char *root, brisk_frame_sink deliver, void *context)
 {
     if (!root || !*root || !deliver) return -1;
     if (atomic_exchange_explicit(&active, true, memory_order_acq_rel)) return -2;
-    /* A stop between Java scheduling and the C entry point must not be lost.
-     * Keep configuration set before launch; the UI commonly sends it while
-     * the background game thread is still being scheduled. */
-    const bool canceled = atomic_exchange_explicit(&quit, false, memory_order_acq_rel);
-    if (canceled) {
+    /* Do not consume/reset a Stop that arrived after JNI activation. */
+    if (atomic_load_explicit(&quit, memory_order_acquire)) {
         atomic_store_explicit(&active, false, memory_order_release);
         return 0;
     }

@@ -22,6 +22,17 @@ def run(args, data=None):
     return outcome.stdout
 
 
+def normalize_game_sections(llvm):
+    """Keep legacy GBA ROM metadata out of executable Android ELF segments."""
+    for old, new in {
+        ".text.header_gf": ".data.rel.ro.brisk_header_gf",
+        ".text.header_rhh": ".data.rel.ro.brisk_header_rhh",
+        ".text.consts": ".rodata.brisk_consts",
+    }.items():
+        llvm = llvm.replace(f'section "{old}"', f'section "{new}"')
+    return llvm
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", required=True)
@@ -51,7 +62,7 @@ def main():
     elif args.rename_main:
         parser.error("--rename-main is only valid with --platform")
     llvm = run(compiler_args + ["-x", "c", str(src), "-o", "-"]).decode("utf-8")
-    processed, report = transform(llvm)
+    processed, report = transform(normalize_game_sections(llvm))
     run([args.compiler, "-fPIC", "-O2", "-c", "-x", "ir", "-o",
          str(args.output.resolve()), "-"], processed.encode("utf-8"))
     print(f"ARM64 game {args.output}: {report['rewritten']} GBA divisions", flush=True)

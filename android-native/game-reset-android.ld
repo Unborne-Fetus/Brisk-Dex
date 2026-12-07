@@ -4,6 +4,18 @@
  * Only game object .data/.bss are renamed by android_assemble.py;
  * RELRO, the packed pointer table, host state and script bytecode stay out.
  */
+/* GBA IWRAM contains both startup data and callable code. Android snapshots
+ * only the data; code belongs to an executable, never writable, segment.
+ * This rule must run before the .iwram.* reset-data wildcard below.
+ */
+SECTIONS
+{
+    .brisk_iwram_code : {
+        *(.iwram.code .iwram.code.*)
+    }
+}
+INSERT BEFORE .text;
+
 SECTIONS
 {
     .brisk_tests : {

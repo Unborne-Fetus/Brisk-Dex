@@ -40,16 +40,17 @@ public class BriskNativeGamePlugin extends Plugin {
         TRANSPORT_LOADED=found;TRANSPORT_ERROR=error;
     }
     private static native String nativeProbe(String sourceCommit);
-    private static native int nativeRun(String saveDirectory);
+    private static native long nativeReserve();
+    private static native int nativeRun(String saveDirectory,long generation);
     private static native boolean nativeRunning();
-    private static native void nativeStop();
+    private static native void nativeStop(long generation);
     private static native void nativeKeys(int mask);
     private static native int nativeConfigure(int speed,boolean paused,boolean muted);
     private static native byte[] nativeFrame(long since);
 
     private final ExecutorService executor=Executors.newSingleThreadExecutor();
     private volatile boolean starting=false;
-    private volatile boolean stopRequested=false;
+    private long launchGeneration=0;
     private volatile boolean backgrounded=false;
     private volatile int configuredSpeed=1;
     private volatile boolean configuredPaused=false;
@@ -78,7 +79,8 @@ public class BriskNativeGamePlugin extends Plugin {
         }catch(Exception | LinkageError problem){call.reject("Unable to inspect Android game: "+problem.getMessage());}
     }
     @PluginMethod
-    public void start(PluginCall call){
+    public synchronized void start(PluginCall call){
+        boolean scheduled=false;
         try{
             String error=verify();
             if(!error.isEmpty()){
@@ -91,7 +93,6 @@ public class BriskNativeGamePlugin extends Plugin {
             }
             // Mark startup before accessing flash so a concurrent stop or
             // save transfer cannot race the slot-recovery transaction.
-            stopRequested=false;
             starting=true;
             // Recover interrupted app-managed slot switches *before* the C
             // engine opens its flash image. Without this, a process death in
@@ -108,37 +109,63 @@ public class BriskNativeGamePlugin extends Plugin {
             }
             File saveDir=new File(getContext().getFilesDir(),"native-brisk-emerald");
             if(!saveDir.exists()&&!saveDir.mkdirs()){starting=false;call.reject("Cannot create the private game save folder.");return;}
+            final long generation=nativeReserve();
+            if(generation==0){
+                starting=false;
+                JSObject result=new JSObject();result.put("ok",true);result.put("alreadyRunning",true);
+                call.resolve(result);return;
+            }
+            launchGeneration=generation;
             executor.execute(()->{
                 int code=0;
                 String failure=null;
                 try{
-                    if(!stopRequested)code=nativeRun(saveDir.getAbsolutePath());
+                    code=nativeRun(saveDir.getAbsolutePath(),generation);
                 }catch(RuntimeException | LinkageError problem){
                     // An unavailable JNI entry point previously escaped the worker
                     // thread and could terminate the entire Android app.
                     code=-1;
                     failure=problem.toString();
+                    cancelLaunch(generation);
                 }finally{
-                    starting=false;
-                    JSObject state=new JSObject();state.put("running",false);
-                    state.put("message",failure!=null
-                        ?"Android game engine failed: "+failure
-                        :code==0?"Game stopped.":"Android game engine exited with code "+code+".");
-                    notifyListeners("nativeState",state);
+                    synchronized(this){
+                        if(launchGeneration==generation){
+                            launchGeneration=0;
+                            starting=false;
+                            JSObject state=new JSObject();state.put("running",false);
+                            state.put("message",failure!=null
+                                ?"Android game engine failed: "+failure
+                                :code==0?"Game stopped.":"Android game engine exited with code "+code+".");
+                            notifyListeners("nativeState",state);
+                        }
+                    }
                 }
             });
+            scheduled=true;
             JSObject event=new JSObject();event.put("running",true);
             event.put("message","Launching Android game engine…");
             notifyListeners("nativeState",event);
             JSObject result=new JSObject();result.put("ok",true);
             call.resolve(result);
-        }catch(Exception | LinkageError problem){starting=false;call.reject("Unable to launch Brisk Emerald: "+problem.getMessage());}
+        }catch(Exception | LinkageError problem){
+            if(!scheduled){
+                cancelLaunch(launchGeneration);
+                launchGeneration=0;
+                starting=false;
+            }
+            call.reject("Unable to launch Brisk Emerald: "+problem.getMessage());
+        }
+    }
+    private void cancelLaunch(long generation){
+        if(TRANSPORT_LOADED&&generation!=0){
+            try{nativeStop(generation);}
+            catch(LinkageError ignored){ /* Cleanup must not mask the launch failure. */ }
+        }
     }
     @PluginMethod
-    public void stop(PluginCall call){
-        stopRequested=true;
+    public synchronized void stop(PluginCall call){
         try{
-            if(TRANSPORT_LOADED)nativeStop();
+            if(TRANSPORT_LOADED&&launchGeneration!=0)nativeStop(launchGeneration);
             JSObject result=new JSObject();result.put("ok",true);call.resolve(result);
         }catch(LinkageError error){call.reject("Android game stop is unavailable: "+error);}
 
@@ -391,12 +418,8 @@ public class BriskNativeGamePlugin extends Plugin {
     }
 
     @Override
-    protected void handleOnDestroy(){
-        stopRequested=true;
-        if(TRANSPORT_LOADED){
-            try{nativeKeys(0);nativeStop();}
-            catch(LinkageError ignored) { /* Teardown must be best effort. */ }
-        }
+    protected synchronized void handleOnDestroy(){
+        cancelLaunch(launchGeneration);
         executor.shutdown();
         super.handleOnDestroy();
     }

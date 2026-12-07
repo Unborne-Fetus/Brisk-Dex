@@ -23,6 +23,7 @@ extern void brisk_android_deliver_frame(const uint16_t *);
 extern unsigned brisk_android_stream_speed(void);
 extern uint16_t brisk_android_keymask(void);
 extern int brisk_android_frame_step(void *);
+extern void brisk_android_core_prepare_run(void);
 static int delivered;
 static void on_frame(const uint16_t *frame, void *ctx) {
     assert(frame[1]==1);
@@ -50,12 +51,15 @@ int main(void) {
     assert(api->configure(5,0,0)!=0);
     assert(api->configure(4,0,0)==0);
     int frames=0;
+    brisk_android_core_prepare_run();
     assert(api->run("/tmp/brisk",on_frame,&frames)==0);
     assert(frames==1 && delivered==1);
-    /* A stop scheduled before the next run must cancel that launch. */
+    /* A Stop after JNI arms the next generation must cancel that launch. */
+    brisk_android_core_prepare_run();
     api->stop();
     assert(api->run("/tmp/brisk",on_frame,&frames)==0);
     assert(frames==1 && delivered==1);
+    brisk_android_core_prepare_run();
     assert(api->configure(4,0,0)==0);
     assert(api->run("/tmp/brisk",on_frame,&frames)==0);
     assert(frames==2 && delivered==2);

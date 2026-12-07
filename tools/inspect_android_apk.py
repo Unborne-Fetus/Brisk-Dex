@@ -68,6 +68,10 @@ def inspect_loader_closure(archive, abi, readelf="readelf"):
                            if line.strip().startswith("LOAD ")]
             if not load_segments or any(int(line[-1],16)<0x4000 for line in load_segments):
                 problems.append(f"{abi}: {name} is not 16 KiB page compatible")
+            if any("W" in "".join(line[6:-1]) and
+                   ("E" in "".join(line[6:-1]) or "X" in "".join(line[6:-1]))
+                   for line in load_segments):
+                problems.append(f"{abi}: {name} has a writable and executable LOAD segment")
             for dependency in needed:
                 if dependency in members:
                     pending.append(dependency)
