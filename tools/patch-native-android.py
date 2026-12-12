@@ -188,6 +188,75 @@ def patch_android_saved_object_scripts(text):
     return replace_once(text, before, after, "Android saved object-event script bounds")
 
 
+def patch_android_cold_truck_resume(text):
+    """Rebuild scene-only truck objects on a cold Continue, without rewriting the save."""
+    if "sBriskColdTruckContinue" in text:
+        return text
+    text = replace_once(text,
+        "void CB2_ContinueSavedGame(void)\n{",
+        "#ifdef BRISK_ANDROID\n"
+        "static bool8 sBriskColdTruckContinue;\n"
+        "#endif\n\n"
+        "void CB2_ContinueSavedGame(void)\n{",
+        "Android cold truck resume state")
+    text = replace_once(text,
+        "    LoadSaveblockMapHeader();\n    ClearDiveAndHoleWarps();",
+        "    LoadSaveblockMapHeader();\n"
+        "#ifdef BRISK_ANDROID\n"
+        "    const bool8 restoreTruck = gMapHeader.mapLayoutId == LAYOUT_INSIDE_OF_TRUCK\n"
+        "        && !UseContinueGameWarp();\n"
+        "    sBriskColdTruckContinue = FALSE;\n"
+        "#endif\n"
+        "    ClearDiveAndHoleWarps();",
+        "Android truck resume map")
+    text = replace_once(text,
+        "    else\n        LoadSaveblockObjEventScripts();\n\n    UnfreezeObjectEvents();",
+        "    else\n"
+        "    {\n"
+        "#ifdef BRISK_ANDROID\n"
+        "        if (restoreTruck)\n"
+        "            LoadObjEventTemplatesFromHeader();\n"
+        "        else\n"
+        "#endif\n"
+        "            LoadSaveblockObjEventScripts();\n"
+        "    }\n\n    UnfreezeObjectEvents();",
+        "Android truck actor templates")
+    text = replace_once(text,
+        "        gFieldCallback = FieldCB_FadeTryShowMapPopup;\n        SetMainCallback1(CB1_Overworld);",
+        "        gFieldCallback = FieldCB_FadeTryShowMapPopup;\n"
+        "#ifdef BRISK_ANDROID\n"
+        "        sBriskColdTruckContinue = restoreTruck;\n"
+        "#endif\n"
+        "        SetMainCallback1(CB1_Overworld);",
+        "Android truck resume selection")
+    return replace_once(text,
+        "        ResumeMap(FALSE);\n        InitObjectEventsReturnToField();\n"
+        "        if (gFieldCallback == FieldCallback_UseFly)\n"
+        "            RemoveFollowingPokemon();\n"
+        "        else\n"
+        "            UpdateFollowingPokemon();",
+        "        ResumeMap(FALSE);\n"
+        "#ifdef BRISK_ANDROID\n"
+        "        if (sBriskColdTruckContinue)\n"
+        "        {\n"
+        "            sBriskColdTruckContinue = FALSE;\n"
+        "            // Restore the player at the saved tile and rebuild the three\n"
+        "            // cosmetic boxes. Do not replay the intro or load another map.\n"
+        "            ResetInitialPlayerAvatarState();\n"
+        "            InitObjectEventsLocal();\n"
+        "        }\n"
+        "        else\n"
+        "#endif\n"
+        "        {\n"
+        "            InitObjectEventsReturnToField();\n"
+        "            if (gFieldCallback == FieldCallback_UseFly)\n"
+        "                RemoveFollowingPokemon();\n"
+        "            else\n"
+        "                UpdateFollowingPokemon();\n"
+        "        }",
+        "Android cold truck actor recreation")
+
+
 def patch_android_callnative_matcher(text):
     """Compare the decoded function and the Android effect marker separately."""
     before = ("    u32 callnativeFunc = (((((script[4] << 8) + script[3]) << 8) + "
@@ -555,7 +624,8 @@ bool input_brisk_active(void) { return true; }
     path.write_text(patch_android_mon_animation(path.read_text()))
 
     path = root / "src" / "overworld.c"
-    path.write_text(patch_android_saved_object_scripts(path.read_text()))
+    text = patch_android_saved_object_scripts(path.read_text())
+    path.write_text(patch_android_cold_truck_resume(text))
 
     path = root / "src" / "task.c"
     path.write_text(patch_android_task_followup(path.read_text()))
