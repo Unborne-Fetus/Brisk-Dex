@@ -75,7 +75,8 @@ await fs.writeFile(gradleFile,gradle);
 
 const manifestFile=path.join(root,'android','app','src','main','AndroidManifest.xml');
 let manifest=await fs.readFile(manifestFile,'utf8');
-if(!manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES'))
+const recovery=/applicationId\s+['"]com\.briskemerald\.briskdex\.recovery['"]/.test(gradle);
+if(!recovery&&!manifest.includes('android.permission.REQUEST_INSTALL_PACKAGES'))
   manifest=manifest.replace('<application',
     '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application');
 const xmlDir=path.join(root,'android','app','src','main','res','xml');
@@ -95,7 +96,7 @@ const provider=[
 '                android:resource="@xml/brisk_update_paths" />',
 '        </provider>'
 ].join('\n');
-if(!manifest.includes('com.briskemerald.briskdex.briskupdates')){
+if(!recovery&&!manifest.includes('com.briskemerald.briskdex.briskupdates')){
   if(!manifest.includes('</application>'))throw new Error('Missing Android application closing tag');
   manifest=manifest.replace('</application>',provider+'\n    </application>');
 }
