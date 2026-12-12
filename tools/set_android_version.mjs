@@ -22,5 +22,5 @@ gradle=gradle.replace(codePattern,'versionCode '+code)
   .replace(namePattern,'versionName "'+versionName+'"');
 await fs.writeFile(file,gradle);
 await fs.writeFile(path.join(root,'android-build-version.json'),
-  JSON.stringify({packageName:'com.briskemerald.briskdex',versionCode:code,versionName},null,2)+'\n');
+  JSON.stringify({packageName:'com.briskemerald.briskdex.recovery',versionCode:code,versionName},null,2)+'\n');
 console.log('Android APK version: '+versionName+' (versionCode '+code+')');

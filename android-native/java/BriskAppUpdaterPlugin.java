@@ -188,6 +188,10 @@ public class BriskAppUpdaterPlugin extends Plugin {
     }
     @PluginMethod
     public void check(PluginCall call){
+        if (getContext().getPackageName().endsWith(".recovery")) {
+            call.reject("Updates are disabled in this private recovery build.");
+            return;
+        }
         if(busy){call.resolve(message(false,"An APK update download is already running."));return;}
         busy=true;
         executor.execute(()->{
@@ -263,6 +267,10 @@ public class BriskAppUpdaterPlugin extends Plugin {
     }
     @PluginMethod
     public void install(PluginCall call){
+        if (getContext().getPackageName().endsWith(".recovery")) {
+            call.reject("Updates are disabled in this private recovery build.");
+            return;
+        }
         try{
             if(busy){call.resolve(message(false,"Update download is still in progress."));return;}
             long expected=prefs().getLong("code",0);
@@ -289,6 +297,10 @@ public class BriskAppUpdaterPlugin extends Plugin {
     }
     @PluginMethod
     public void openInstallSettings(PluginCall call){
+        if (getContext().getPackageName().endsWith(".recovery")) {
+            call.reject("Updates are disabled in this private recovery build.");
+            return;
+        }
         if(Build.VERSION.SDK_INT<26){call.resolve(message(true,"Install approval is managed by Android."));return;}
         Intent intent=new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
             Uri.parse("package:"+getContext().getPackageName()));

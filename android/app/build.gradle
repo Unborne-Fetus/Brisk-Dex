@@ -11,7 +11,7 @@ android {
     namespace = "com.briskemerald.briskdex"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.briskemerald.briskdex"
+        applicationId "com.briskemerald.briskdex.recovery"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
