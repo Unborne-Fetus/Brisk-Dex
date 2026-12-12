@@ -23,10 +23,19 @@ test('Generated APK safely registers native plugins and a distinct installer pro
   for(const plugin of ['SaveFilePickerPlugin','BriskNativeGamePlugin','BriskAppUpdaterPlugin'])
     assert.match(java,new RegExp('registerPlugin\\('+plugin+'\\.class\\)'));
   const manifest=read(base+'AndroidManifest.xml');
-  assert.match(manifest,/REQUEST_INSTALL_PACKAGES/);
-  assert.equal((manifest.match(/com\.briskemerald\.briskdex\.briskupdates/g)||[]).length,1);
-  assert.match(manifest,/brisk_update_paths/);
   const gradle=read('android/app/build.gradle');
+  if (/applicationId "com\.briskemerald\.briskdex\.recovery"/.test(gradle)) {
+    assert.doesNotMatch(manifest,/REQUEST_INSTALL_PACKAGES/);
+    assert.doesNotMatch(manifest,/com\.briskemerald\.briskdex\.briskupdates/);
+    assert.match(manifest,/\$\{applicationId\}\.fileprovider/);
+    assert.match(manifest,/\$\{applicationId\}\.briskupdates/);
+    assert.match(manifest,/android:allowBackup="false"/);
+    assert.match(read(base+'res/values/strings.xml'),/>Brisk Dex Recovery</);
+  } else {
+    assert.match(manifest,/REQUEST_INSTALL_PACKAGES/);
+    assert.equal((manifest.match(/com\.briskemerald\.briskdex\.briskupdates/g)||[]).length,1);
+  }
+  assert.match(manifest,/brisk_update_paths/);
   assert.match(gradle,/android-native\/CMakeLists\.txt/);
   const provider=read('android-native/java/BriskAppUpdaterPlugin.java');
   assert.match(provider,/getPackageName\(\)\+"\.briskupdates"/);

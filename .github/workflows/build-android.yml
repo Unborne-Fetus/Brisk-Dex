@@ -233,6 +233,24 @@ jobs:
       - name: Rename APK
         run: cp android/app/build/outputs/apk/debug/app-debug.apk Brisk-Dex-Android.apk
 
+      - name: Verify packaged Recovery APK is separate from the existing installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_tools="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/build-tools"
+          aapt="$(find "$sdk_tools" -type f -name aapt | sort -V | tail -n 1)"
+          test -x "$aapt"
+          "$aapt" dump badging Brisk-Dex-Android.apk > recovery-badging.txt
+          "$aapt" dump xmltree Brisk-Dex-Android.apk AndroidManifest.xml > recovery-manifest.txt
+          grep -F "package: name='com.briskemerald.briskdex.recovery'" recovery-badging.txt
+          grep -F "application-label:'Brisk Dex Recovery'" recovery-badging.txt
+          grep -F '"com.briskemerald.briskdex.recovery.fileprovider"' recovery-manifest.txt
+          grep -F '"com.briskemerald.briskdex.recovery.briskupdates"' recovery-manifest.txt
+          if grep -E 'REQUEST_INSTALL_PACKAGES|com\.briskemerald\.briskdex\.(briskupdates|fileprovider)"' recovery-manifest.txt; then
+            echo "::error::Recovery APK requests install permission or conflicts with the original app."
+            exit 1
+          fi
+
       - name: Verify resulting APK signer matches the existing channel
         if: steps.signing.outputs.channel_signing == 'true'
         shell: bash
