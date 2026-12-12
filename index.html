@@ -6917,9 +6917,8 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden){clearNativ
 function pollNativeController(){
   let mask=0,connected=false;
   if(nativeRunning&&currentMainTab==='game'&&!document.hidden&&document.hasFocus()){
-    for(const pad of navigator.getGamepads?.()||[]){
-      if(pad?.connected&&pad.mapping==='standard'){connected=true;mask|=BriskNativeControls.gamepadMask(pad,nativePreferences.buttons);}
-    }
+    ({mask,connected}=BriskNativeControls.controllerState(
+      navigator.getGamepads?.()||[],nativePreferences.buttons));
   }
   nativeInput.set('controller',mask);
   document.getElementById('native-controller-status').textContent=connected?'Controller connected.':'Connect a controller and press a button to use it.';

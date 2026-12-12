@@ -33,7 +33,30 @@
     }
     clear(){this.sources.clear();this.mask=0;this.send(0);}
   }
-  const api={defaults,settings,gamepadMask,InputState};
+  let androidButtons=null;
+  function readAndroidController(detail){
+    if(detail?.connected===false){androidButtons=null;return;}
+    if(detail?.connected===true&&Number.isInteger(detail.buttons)&&detail.buttons>=0&&detail.buttons<(1<<17))
+      androidButtons=detail.buttons;
+  }
+  function controllerState(pads,buttons=defaults.buttons){
+    if(androidButtons!==null){
+      let mask=0;
+      buttons.forEach((button,bit)=>{if(androidButtons&(1<<button))mask|=1<<bit;});
+      return {mask,connected:true};
+    }
+    let mask=0,connected=false;
+    for(const pad of pads){
+      if(pad?.connected&&pad.mapping==='standard'){connected=true;mask|=gamepadMask(pad,buttons);}
+    }
+    return {mask,connected};
+  }
+  root.addEventListener?.('brisk-android-controller',event=>readAndroidController(event.detail));
+  root.addEventListener?.('blur',()=>readAndroidController({connected:false}));
+  root.document?.addEventListener('visibilitychange',()=>{
+    if(root.document.hidden)readAndroidController({connected:false});
+  });
+  const api={defaults,settings,gamepadMask,InputState,readAndroidController,controllerState};
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.BriskNativeControls=api;
 })(globalThis);

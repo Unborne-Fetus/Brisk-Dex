@@ -235,7 +235,12 @@ public class MainActivity extends BridgeActivity {
 `;
 
 await fs.writeFile(path.join(javaDir, 'SaveFilePickerPlugin.java'), plugin);
-await fs.writeFile(path.join(javaDir, 'MainActivity.java'), activity);
+// Reuse the checked-in Activity (including its controller bridge) in every APK.
+try {
+  await fs.writeFile(path.join(javaDir, 'MainActivity.java'), activity, {flag:'wx'});
+} catch (error) {
+  if (error.code !== 'EEXIST') throw error;
+}
 console.log('Installed native Android save-file picker.');
 
 
