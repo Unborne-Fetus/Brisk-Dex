@@ -1,0 +1,25 @@
+name: Brisk clean truck-save desktop control
+on:
+  push:
+    branches: [qa/brisk-truck-night]
+permissions:
+  contents: read
+jobs:
+  control:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BRISK_NATIVE_PROFILE: brisk
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Native Linux toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential git python3 pkg-config curl clang gcc-multilib libc6-dev-i386 libpng-dev libsdl2-dev
+      - name: Build pinned official desktop comparator
+        run: bash tools/build-native-expansion.sh linux
+      - name: Produce a disposable truck save and cold Continue in two processes
+        run: node tools/test_truck_cold_continue.cjs
