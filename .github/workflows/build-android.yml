@@ -13,6 +13,7 @@ on:
       - ci/android-engine-dec7
       - qa/brisk-truck-apk
       - qa/brisk-crash-reporting
+      - qa/brisk-crash-inbox
     paths:
       - "index.html"
       - "package.json"
