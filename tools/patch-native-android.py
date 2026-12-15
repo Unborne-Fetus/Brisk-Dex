@@ -188,6 +188,46 @@ def patch_android_saved_object_scripts(text):
     return replace_once(text, before, after, "Android saved object-event script bounds")
 
 
+def patch_android_truck_save_layout(text):
+    """Use the authored truck layout before trying to restore saved camera tiles."""
+    before = """static void LoadSaveblockMapHeader(void)
+{
+    gMapHeader = *Overworld_GetMapHeaderByGroupAndId(gSaveBlock1Ptr->location.mapGroup, gSaveBlock1Ptr->location.mapNum);
+    gMapHeader.mapLayout = GetMapLayout(gSaveBlock1Ptr->mapLayoutId);
+    BriskRecordKantoMapVisit();
+}"""
+    after = """static void LoadSaveblockMapHeader(void)
+{
+    gMapHeader = *Overworld_GetMapHeaderByGroupAndId(gSaveBlock1Ptr->location.mapGroup, gSaveBlock1Ptr->location.mapNum);
+#ifdef BRISK_ANDROID
+    if (gMapHeader.mapLayoutId == LAYOUT_INSIDE_OF_TRUCK && !UseContinueGameWarp())
+    {
+        // This single map has no saved alternate layout. Do not use a stale
+        // saved layout number as an index, or restore its cached tile window
+        // against a different shape. A valid save keeps its tile and cache.
+        const struct MapLayout *layout = GetMapLayout(gMapHeader.mapLayoutId);
+        const bool8 badPosition = gSaveBlock1Ptr->pos.x < 0
+            || gSaveBlock1Ptr->pos.y < 0
+            || gSaveBlock1Ptr->pos.x >= layout->width
+            || gSaveBlock1Ptr->pos.y >= layout->height;
+        if (badPosition || gSaveBlock1Ptr->mapLayoutId != gMapHeader.mapLayoutId)
+            CpuFill16(0, gSaveBlock1Ptr->mapView, sizeof(gSaveBlock1Ptr->mapView));
+        if (badPosition)
+        {
+            gSaveBlock1Ptr->pos.x = layout->width / 2;
+            gSaveBlock1Ptr->pos.y = layout->height / 2;
+        }
+        gSaveBlock1Ptr->mapLayoutId = gMapHeader.mapLayoutId;
+        gMapHeader.mapLayout = layout;
+    }
+    else
+#endif
+        gMapHeader.mapLayout = GetMapLayout(gSaveBlock1Ptr->mapLayoutId);
+    BriskRecordKantoMapVisit();
+}"""
+    return replace_once(text, before, after, "Android truck saved layout guard")
+
+
 def patch_android_cold_truck_resume(text):
     """Rebuild scene-only truck objects on a cold Continue, without rewriting the save."""
     if "sBriskColdTruckContinue" in text:
@@ -625,6 +665,7 @@ bool input_brisk_active(void) { return true; }
 
     path = root / "src" / "overworld.c"
     text = patch_android_saved_object_scripts(path.read_text())
+    text = patch_android_truck_save_layout(text)
     path.write_text(patch_android_cold_truck_resume(text))
 
     path = root / "src" / "task.c"

@@ -11,6 +11,7 @@ on:
     branches:
       - main
       - ci/android-engine-dec7
+      - qa/brisk-truck-apk
     paths:
       - "index.html"
       - "package.json"
