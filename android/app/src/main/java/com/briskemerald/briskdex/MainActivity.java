@@ -24,6 +24,7 @@ public class MainActivity extends BridgeActivity implements InputManager.InputDe
         registerPlugin(BriskAppUpdaterPlugin.class);
         registerPlugin(BriskNativeGamePlugin.class);
         super.onCreate(savedInstanceState);
+        BriskCrashReports.collect(this);
         inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
         if (inputManager != null) inputManager.registerInputDeviceListener(this, new Handler(Looper.getMainLooper()));
     }

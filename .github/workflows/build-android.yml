@@ -12,6 +12,7 @@ on:
       - main
       - ci/android-engine-dec7
       - qa/brisk-truck-apk
+      - qa/brisk-crash-reporting
     paths:
       - "index.html"
       - "package.json"

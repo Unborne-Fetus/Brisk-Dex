@@ -60,6 +60,12 @@ public class BriskNativeGamePlugin extends Plugin {
             "Android native bridge failed to load: "+TRANSPORT_ERROR;
     }
     @PluginMethod
+    public void crashReporting(PluginCall call) {
+        getActivity().runOnUiThread(() -> BriskCrashReports.show(getActivity()));
+        call.resolve();
+    }
+
+    @PluginMethod
     public void status(PluginCall call){
         try{
             String reason=verify();
@@ -90,7 +96,11 @@ public class BriskNativeGamePlugin extends Plugin {
             executor.execute(()->{
                 int code=0;
                 try{
-                    if(!stopRequested)code=nativeRun(saveDir.getAbsolutePath());
+                    if(!stopRequested) {
+                        BriskCrashReports.gameStarted(getContext());
+                        try { code=nativeRun(saveDir.getAbsolutePath()); }
+                        finally { BriskCrashReports.gameStopped(getContext()); }
+                    }
                 }
                 finally{
                     starting=false;

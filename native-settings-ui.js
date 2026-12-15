@@ -23,6 +23,16 @@ fastKeyField.addEventListener('keydown',event=>{event.preventDefault();event.sto
 document.getElementById('native-controls-reset').onclick=()=>{nativeUI.preferences=BriskNativeControls.settings();nativeUI.savePreferences();renderNativeBindings();for(const id of ['native-speed','native-fast-speed','native-mute','native-blur-pause']){const field=document.getElementById(id);const prop={'native-speed':'speed','native-fast-speed':'fastSpeed','native-mute':'mute','native-blur-pause':'pauseOnBlur'}[id];if(field.type==='checkbox')field.checked=nativeUI.preferences[prop];else field.value=nativeUI.preferences[prop];}fastKeyField.value=nativeUI.preferences.fastKey;};
 document.getElementById('native-game-pause').onclick=()=>{nativeUI.userPaused=!nativeUI.userPaused;document.getElementById('native-game-pause').textContent=nativeUI.userPaused?'Resume':'Pause';nativeUI.clearInput();nativeUI.applyOptions();};
 document.getElementById('native-game-screenshot').onclick=()=>{const link=document.createElement('a');link.download='Brisk-Emerald-'+new Date().toISOString().replace(/[:.]/g,'-')+'.png';link.href=nativeUI.canvas.toDataURL('image/png');link.click();};
+if(window.briskDexAPI?.crashReporting){
+  const diagnostics=document.getElementById('native-game-diagnostics');
+  const crashReporting=document.createElement('button');
+  crashReporting.type='button';
+  crashReporting.textContent='Crash reporting';
+  crashReporting.onclick=()=>window.briskDexAPI.crashReporting().catch(()=>{
+    document.getElementById('native-game-status').textContent='Unable to open crash reporting.';
+  });
+  diagnostics.after(crashReporting);
+}
 document.getElementById('native-game-diagnostics').onclick=async()=>{
   const status=document.getElementById('native-game-status');
   try{
