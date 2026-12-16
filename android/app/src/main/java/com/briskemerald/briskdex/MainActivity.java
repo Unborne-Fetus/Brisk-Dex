@@ -10,5 +10,12 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(BriskAppUpdaterPlugin.class);
         registerPlugin(BriskNativeGamePlugin.class);
         super.onCreate(savedInstanceState);
+        BriskCrashReports.onAppOpen(this);
     }
+    @Override
+    public void onResume() {
+        super.onResume();
+        BriskCrashReports.sendPending(this);
+    }
+
 }

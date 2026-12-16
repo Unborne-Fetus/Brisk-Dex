@@ -60,6 +60,18 @@ public class BriskNativeGamePlugin extends Plugin {
             "Android native bridge failed to load: "+TRANSPORT_ERROR;
     }
     @PluginMethod
+    public void crashReporting(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                BriskCrashReports.show(getActivity());
+                call.resolve();
+            } catch (RuntimeException failure) {
+                call.reject("Unable to show Android crash settings.");
+            }
+        });
+    }
+
+    @PluginMethod
     public void status(PluginCall call){
         try{
             String reason=verify();
@@ -84,13 +96,17 @@ public class BriskNativeGamePlugin extends Plugin {
                 call.resolve(result);return;
             }
             File saveDir=new File(getContext().getFilesDir(),"native-brisk-emerald");
-            if(!saveDir.exists()&&!saveDir.mkdirs()){call.reject("Cannot create the private game save folder.");return;}
+            if(!saveDir.exists()&&!saveDir.mkdirs()){BriskCrashReports.saveFailed(getContext(), "save_preflight");call.reject("Cannot create the private game save folder.");return;}
             stopRequested=false;
             starting=true;
             executor.execute(()->{
                 int code=0;
                 try{
-                    if(!stopRequested)code=nativeRun(saveDir.getAbsolutePath());
+                    if(!stopRequested) {
+                        BriskCrashReports.gameStarted(getContext());
+                        try { code=nativeRun(saveDir.getAbsolutePath()); }
+                        finally { BriskCrashReports.gameStopped(getContext()); }
+                    }
                 }
                 finally{
                     starting=false;
@@ -172,7 +188,7 @@ public class BriskNativeGamePlugin extends Plugin {
             intent.setType("application/json");
             intent.putExtra(Intent.EXTRA_TITLE,"brisk-"+System.currentTimeMillis()+".briskbackup");
             startActivityForResult(call,intent,"backupPickerResult");
-        }catch(Exception error){call.reject("Unable to back up native saves: "+error.getMessage());}
+        }catch(Exception error){BriskCrashReports.saveFailed(getContext(), "save_backup");call.reject("Unable to back up native saves: "+error.getMessage());}
     }
     private String pendingBackup;
     @ActivityCallback
@@ -195,7 +211,7 @@ public class BriskNativeGamePlugin extends Plugin {
             response.put("ok",true);
             response.put("message","Both Brisk Dex save slots and their game clocks were backed up.");
             call.resolve(response);
-        }catch(Exception error){call.reject("Could not write native save backup: "+error.getMessage());}
+        }catch(Exception error){BriskCrashReports.saveFailed(getContext(), "save_backup");call.reject("Could not write native save backup: "+error.getMessage());}
     }
     @PluginMethod
     public void restore(PluginCall call){
@@ -233,7 +249,7 @@ public class BriskNativeGamePlugin extends Plugin {
             response.put("message","Native game saves restored; previous files retained as a recovery copy.");
             if(previous!=null)response.put("recoveryDirectory",previous);
             call.resolve(response);
-        }catch(Exception error){call.reject("Unable to restore native saves: "+error.getMessage());}
+        }catch(Exception error){BriskCrashReports.saveFailed(getContext(), "save_restore");call.reject("Unable to restore native saves: "+error.getMessage());}
     }
     @PluginMethod
     public void profiles(PluginCall call){
@@ -285,6 +301,7 @@ public class BriskNativeGamePlugin extends Plugin {
         }catch(Exception error){
             JSObject result=new JSObject();
             result.put("ok",false);
+            BriskCrashReports.saveFailed(getContext(), "save_update");
             result.put("error","Unable to update Android game save: "+error.getMessage());
             call.resolve(result);
         }
@@ -300,7 +317,7 @@ public class BriskNativeGamePlugin extends Plugin {
             result.put("ok",true);
             result.put("activeSlot",selected);
             call.resolve(result);
-        }catch(Exception error){call.reject("Unable to switch native save slots: "+error.getMessage());}
+        }catch(Exception error){BriskCrashReports.saveFailed(getContext(), "save_switch");call.reject("Unable to switch native save slots: "+error.getMessage());}
     }
     @PluginMethod
     public void migrateSlots(PluginCall call){
@@ -325,7 +342,7 @@ public class BriskNativeGamePlugin extends Plugin {
             JSObject result=new JSObject();
             result.put("ok",true);result.put("activeSlot",active);
             call.resolve(result);
-        }catch(Exception error){call.reject("Unable to migrate Android save slots: "+error.getMessage());}
+        }catch(Exception error){BriskCrashReports.saveFailed(getContext(), "save_migration");call.reject("Unable to migrate Android save slots: "+error.getMessage());}
     }
 
     @Override

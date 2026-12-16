@@ -188,6 +188,7 @@ export function installAndroidNativeGame({Capacitor,registerPlugin}){
     async appReady(){return {ok:true};}
   };
   document.documentElement.classList.add('brisk-android-native');
+  api.crashReporting=()=>native.crashReporting();
   window.briskDexAPI=api;
   return api;
 }
