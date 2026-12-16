@@ -67,6 +67,18 @@ public class BriskNativeGamePlugin extends Plugin {
         }
     }
     @PluginMethod
+    public void crashReporting(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                BriskCrashReports.show(getActivity());
+                call.resolve();
+            } catch (RuntimeException failure) {
+                call.reject("Unable to show Android crash settings.");
+            }
+        });
+    }
+
+    @PluginMethod
     public void status(PluginCall call){
         try{
             String reason=verify();
@@ -119,6 +131,7 @@ public class BriskNativeGamePlugin extends Plugin {
             executor.execute(()->{
                 int code=0;
                 String failure=null;
+                BriskCrashReports.gameStarted(getContext());
                 try{
                     code=nativeRun(saveDir.getAbsolutePath(),generation);
                 }catch(RuntimeException | LinkageError problem){
@@ -128,6 +141,7 @@ public class BriskNativeGamePlugin extends Plugin {
                     failure=problem.toString();
                     cancelLaunch(generation);
                 }finally{
+                    BriskCrashReports.gameStopped(getContext());
                     synchronized(this){
                         if(launchGeneration==generation){
                             launchGeneration=0;

@@ -326,8 +326,8 @@ jobs:
             if [ "$DEVICE_TESTS_APPROVED" != true ]; then
               echo '- In-app update blocked: device testing approval is not enabled.'
             fi
-            if [ "$GITHUB_REF" != refs/heads/main ] || [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-              echo '- Preview publication requires a non-PR run on main.'
+            if [[ "$GITHUB_REF" != refs/heads/main && "$GITHUB_REF" != refs/heads/qa/brisk-crash-inbox ]] || [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+              echo '- Preview publication requires a non-PR run on main or the designated Recovery branch.'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -352,7 +352,7 @@ jobs:
   publish-preview:
     name: Publish verified integrated Android preview
     needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.build.outputs.game_integrated == 'true' && vars.BRISK_ANDROID_DISTRIBUTION_APPROVED == 'true'
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/qa/brisk-crash-inbox') && github.event_name != 'pull_request' && needs.build.outputs.game_integrated == 'true' && vars.BRISK_ANDROID_DISTRIBUTION_APPROVED == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -370,6 +370,13 @@ jobs:
         run: |
           set -euo pipefail
           test -s release/Brisk-Dex-Android.apk
+          if [ "$GITHUB_REF" = refs/heads/qa/brisk-crash-inbox ]; then
+            gh release create "android-recovery-${GITHUB_RUN_NUMBER}" release/Brisk-Dex-Android.apk release/android-game-status.json \
+              --target "$GITHUB_SHA" --title "Brisk Dex Recovery ${GITHUB_RUN_NUMBER}" \
+              --notes "Public Recovery test APK. Install alongside the original Brisk Dex, not over it. If Android rejects the signature, do not uninstall or clear app data. Reports are opt-in and private. Device gameplay and truck-save recovery are not yet verified." \
+              --prerelease --latest=false
+            exit 0
+          fi
           tag="android-preview-${GITHUB_RUN_NUMBER}"
           gh release create "$tag" release/Brisk-Dex-Android.apk release/android-game-status.json \
             --target "$GITHUB_SHA" \

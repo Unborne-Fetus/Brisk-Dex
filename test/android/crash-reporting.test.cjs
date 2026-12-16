@@ -31,3 +31,12 @@ test('automatic delivery remains separately paired and restricted to the private
   assert.match(transport,/setInstanceFollowRedirects\(false\)/);
   assert.match(transport,/digest.equals\(accepted.optString\("sha256"\)\)/);
 });
+
+const template=fs.readFileSync('android-native/java/BriskNativeGamePlugin.java','utf8');
+test('the packaging template keeps the reporting bridge and lifecycle hooks',()=>{
+  const installer=fs.readFileSync('tools/install_android_native.mjs','utf8');
+  assert.match(installer,/android-native','java','BriskNativeGamePlugin.java/);
+  assert.match(template,/@PluginMethod\s+public void crashReporting\(PluginCall call\)/);
+  assert.match(template,/BriskCrashReports\.show\(getActivity\(\)\);\s*call\.resolve\(\)/);
+  assert.match(template,/gameStarted\(getContext\(\)\);\s*try\s*\{\s*code=nativeRun[\s\S]*?finally\s*\{\s*BriskCrashReports\.gameStopped/);
+});
