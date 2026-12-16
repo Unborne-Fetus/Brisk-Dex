@@ -374,7 +374,7 @@ jobs:
             gh release create "android-recovery-${GITHUB_RUN_NUMBER}" release/Brisk-Dex-Android.apk release/android-game-status.json \
               --target "$GITHUB_SHA" --title "Brisk Dex Recovery ${GITHUB_RUN_NUMBER}" \
               --notes "Public Recovery test APK. Install alongside the original Brisk Dex, not over it. If Android rejects the signature, do not uninstall or clear app data. Reports are opt-in and private. Device gameplay and truck-save recovery are not yet verified." \
-              --prerelease --latest=false
+              --latest=false
             exit 0
           fi
           tag="android-preview-${GITHUB_RUN_NUMBER}"
