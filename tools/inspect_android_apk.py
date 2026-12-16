@@ -31,7 +31,7 @@ def inspect_loader_closure(archive, abi, readelf="readelf"):
     prefix=f"lib/{abi}/"
     members={Path(name).name:name for name in archive.namelist()
              if name.startswith(prefix) and name.endswith(".so")}
-    pending=["libbriskandroid.so", "libbriskgame.so"]
+    pending=sorted(members.keys() | {"libbriskandroid.so", "libbriskgame.so"})
     checked=set()
     problems=[]
     dependencies={}
@@ -68,6 +68,10 @@ def inspect_loader_closure(archive, abi, readelf="readelf"):
                            if line.strip().startswith("LOAD ")]
             if not load_segments or any(int(line[-1],16)<0x4000 for line in load_segments):
                 problems.append(f"{abi}: {name} is not 16 KiB page compatible")
+            # GNU and LLVM readelf can spell these 'RWE' or 'R W E'.
+            if any("W" in "".join(line[6:-1]) and "E" in "".join(line[6:-1])
+                   for line in load_segments):
+                problems.append(f"{abi}: {name} has forbidden W+E PT_LOAD segments")
             for dependency in needed:
                 if dependency in members:
                     pending.append(dependency)
@@ -103,6 +107,10 @@ def inspect_apk(apk, expected_commit, *, verify_loader=False, readelf="readelf")
         valid=bool(architectures) and not missing and not invalid and not wrong_abi and bool(cores)
         dependencies,loader_errors={},[]
         if verify_loader:
+            packaged_abis={m.group(1) for name in entries
+                           if (m:=re.fullmatch(r"lib/([^/]+)/[^/]+\.so",name))}
+            for abi in sorted(packaged_abis-set(architectures)):
+                loader_errors.append(f"{abi}: native libraries are packaged without a JNI transport")
             for abi in architectures:
                 dependencies[abi],errors=inspect_loader_closure(archive,abi,readelf)
                 loader_errors.extend(errors)

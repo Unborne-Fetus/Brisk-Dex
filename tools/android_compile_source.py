@@ -22,6 +22,17 @@ def run(args, data=None):
     return outcome.stdout
 
 
+def place_rom_metadata_in_relro(llvm):
+    # The GBA links these pointer-bearing constant headers into the cartridge
+    # code image. Under Android PIC they need loader relocations, so their
+    # explicit section would add SHF_WRITE to the combined executable .text.
+    # The replacement applies to the source IR before native compilation.
+    for kind in ("gf", "rhh"):
+        llvm = llvm.replace(f'section ".text.header_{kind}"',
+                            f'section ".data.rel.ro.brisk_header_{kind}"')
+    return llvm
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", required=True)
@@ -51,7 +62,7 @@ def main():
     elif args.rename_main:
         parser.error("--rename-main is only valid with --platform")
     llvm = run(compiler_args + ["-x", "c", str(src), "-o", "-"]).decode("utf-8")
-    processed, report = transform(llvm)
+    processed, report = transform(place_rom_metadata_in_relro(llvm))
     run([args.compiler, "-fPIC", "-O2", "-c", "-x", "ir", "-o",
          str(args.output.resolve()), "-"], processed.encode("utf-8"))
     print(f"ARM64 game {args.output}: {report['rewritten']} GBA divisions", flush=True)

@@ -4,6 +4,18 @@
  * Only game object .data/.bss are renamed by android_assemble.py;
  * RELRO, the packed pointer table, host state and script bytecode stay out.
  */
+/* GBA IWRAM was writable/executable; Android code is mapped RX by ld.lld.
+ * Consume executable input first so the reset-data wildcard cannot mix code
+ * with writable bytes or place instructions inside crt0's reset-copy range.
+ */
+SECTIONS
+{
+    .brisk_iwram_code : {
+        INPUT_SECTION_FLAGS (SHF_EXECINSTR) *(.iwram .iwram.*)
+    }
+}
+INSERT AFTER .text;
+
 SECTIONS
 {
     .brisk_tests : {
@@ -14,7 +26,7 @@ SECTIONS
     .brisk_game_data : {
         HIDDEN(game_data_start = .);
         *(.brisk_game_data .brisk_game_data.*)
-        *(.iwram .iwram.*)
+        INPUT_SECTION_FLAGS (SHF_WRITE & !SHF_EXECINSTR) *(.iwram .iwram.*)
         HIDDEN(game_data_end = .);
     }
     .brisk_ewram_init : {
