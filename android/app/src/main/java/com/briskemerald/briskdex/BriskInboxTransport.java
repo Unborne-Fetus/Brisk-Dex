@@ -12,7 +12,7 @@ import org.json.JSONObject;
 /** Minimal write-only transport. No cookies, redirects, logs, or read credentials. */
 final class BriskInboxTransport {
     private static final String ENDPOINT =
-        "https://crackshot-playtest-inbox.r4f86c2gzg.chatgpt.site/v1/crashes";
+        "https://project-desk-game-api.r4f86c2gzg.chatgpt.site/v1/crashes";
     private static final char[] HEX = "0123456789abcdef".toCharArray();
 
     static boolean validToken(String token) {

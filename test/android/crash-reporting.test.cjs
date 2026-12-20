@@ -27,7 +27,7 @@ test('automatic delivery remains separately paired and restricted to the private
   assert.deepEqual(Array.from(transport.matchAll(/\.put\("([^"]+)"/g), m=>m[1]),
     ['id','format','game','type','version','platform','reason','stage','android_api','exit_status']);
   assert.match(reporter,/if \(!p.getBoolean\(OPT, false\) \|\| !BriskInboxTransport.validToken\(token\)/);
-  assert.match(transport,/https:\/\/crackshot-playtest-inbox\.r4f86c2gzg\.chatgpt\.site\/v1\/crashes/);
+  assert.match(transport,/https:\/\/project-desk-game-api\.r4f86c2gzg\.chatgpt\.site\/v1\/crashes/);
   assert.match(transport,/setInstanceFollowRedirects\(false\)/);
   assert.match(transport,/BriskReportPolicy.accepts\(status, id, digest, accepted.optString\("id"\), accepted.optString\("sha256"\)\)/);
 });
