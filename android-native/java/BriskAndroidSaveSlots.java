@@ -132,7 +132,10 @@ public final class BriskAndroidSaveSlots {
         else discard(new File(game,"pokeemerald.rtc"));
     }
     private static State init(File root) throws IOException {
-        ensure(root);ensure(game(root));ensure(directory(root));
+        ensure(root);
+        BriskSaveRestoreJournal.recover(game(root));
+        BriskSaveRestoreJournal.recover(directory(root));
+        ensure(game(root));ensure(directory(root));
         State current=readState(root);
         if(current!=null){
             if(current.pending>=0){
@@ -238,7 +241,10 @@ public final class BriskAndroidSaveSlots {
             throw new IOException("Invalid target save profiles");
         for(byte[] save:saves)if(save!=null)BriskAndroidSaveStore.validateSave(save);
         if(readState(root)!=null)throw new IOException("Native save slots are already initialized");
-        ensure(root);ensure(game(root));ensure(directory(root));
+        ensure(root);
+        BriskSaveRestoreJournal.recover(game(root));
+        BriskSaveRestoreJournal.recover(directory(root));
+        ensure(game(root));ensure(directory(root));
         File original=new File(directory(root),MIGRATION);
         if(!original.isFile()){
             byte[] live=validated(new File(game(root),"pokeemerald.sav"));
@@ -338,7 +344,6 @@ public final class BriskAndroidSaveSlots {
         File staging=new File(root,SLOTS+".restore-"+UUID.randomUUID());
         File recovery=new File(root,SLOTS+".before-restore-"+UUID.randomUUID());
         ensure(staging);
-        boolean originalMoved=false,activated=false;
         try{
             for(int i=0;i<SLOT_COUNT;i++){
                 if(saves[i]!=null)atomic(new File(staging,"slot-"+(i+1)+".sav"),saves[i]);
@@ -349,23 +354,13 @@ public final class BriskAndroidSaveSlots {
             state.put("active",current.active);
             state.put("pending",active);
             atomic(new File(staging,STATE),(state.toString()+"\n").getBytes(StandardCharsets.UTF_8));
-            if(!folder.renameTo(recovery))throw new IOException("Unable to preserve original save slots");
-            originalMoved=true;
-            if(!staging.renameTo(folder)){
-                if(!recovery.renameTo(folder))
-                    throw new IOException("Save-slot activation failed; recovery retained at "+recovery.getName());
-                originalMoved=false;
-                throw new IOException("Unable to activate restored game slots");
-            }
-            activated=true;
+            BriskSaveRestoreJournal.swap(folder,staging,recovery);
             // Pending state completes interrupted restores on the next launch.
             apply(root,active);
             writeState(root,active,-1);
             return recovery.getAbsolutePath();
         }finally{
-            if(staging.exists())deleteDirectory(staging);
-            if(originalMoved&&!activated&&recovery.exists()&&!folder.exists())
-                recovery.renameTo(folder);
+            if(staging.exists()&&!BriskSaveRestoreJournal.pending(folder))deleteDirectory(staging);
         }
     }
     private static void deleteDirectory(File dir){

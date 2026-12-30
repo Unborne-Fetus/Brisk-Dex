@@ -70,7 +70,7 @@ test('actual Android installer preserves reporting policy, settings, and native 
   try {
     const files=['tools/install_android_native.mjs','tools/brisk-native-source.json',
       'android-native/java/BriskNativeGamePlugin.java','android-native/java/BriskAndroidSaveSlots.java',
-      'android-native/java/BriskAndroidSaveStore.java','android-native/java/BriskAppUpdaterPlugin.java',
+      'android-native/java/BriskAndroidSaveStore.java','android-native/java/BriskSaveRestoreJournal.java','android-native/java/BriskAppUpdaterPlugin.java',
       'android/app/build.gradle','android/app/src/main/AndroidManifest.xml',
       ...['MainActivity','BriskCrashReports','BriskInboxTransport','BriskReportPolicy','BriskReportBacklog'].map(name=>base+name+'.java')];
     for(const file of files){
@@ -82,6 +82,8 @@ test('actual Android installer preserves reporting policy, settings, and native 
     assert.match(picked,/public void crashReporting/);
     assert.match(picked,/BriskCrashReports\.saveFailed\(getContext\(\), "save_update"\)/);
     assert.doesNotMatch(picked,/__BRISK_SOURCE_COMMIT__/);
+    assert.equal(fs.readFileSync(path.join(temp,base+'BriskSaveRestoreJournal.java'),'utf8'),
+      fs.readFileSync('android-native/java/BriskSaveRestoreJournal.java','utf8'));
     for(const name of ['MainActivity','BriskCrashReports','BriskInboxTransport','BriskReportPolicy','BriskReportBacklog']){
       const file=base+name+'.java';assert.equal(fs.readFileSync(path.join(temp,file),'utf8'),fs.readFileSync(file,'utf8'));
     }

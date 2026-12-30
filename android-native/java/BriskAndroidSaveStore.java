@@ -64,6 +64,7 @@ public final class BriskAndroidSaveStore {
         return clock;
     }
     public static String backup(File gameDir) throws Exception {
+        BriskSaveRestoreJournal.recover(gameDir);
         byte[] flash=readLimited(new File(gameDir,"pokeemerald.sav"),SAVE_BYTES);
         validateSave(flash);
         File clockFile=new File(gameDir,"pokeemerald.rtc");
@@ -102,27 +103,19 @@ public final class BriskAndroidSaveStore {
         File parent=gameDir.getParentFile();
         if(parent==null||(!parent.isDirectory()&&!parent.mkdirs()))
             throw new IOException("Cannot create Android game save root");
+        BriskSaveRestoreJournal.recover(gameDir);
         File staged=new File(parent,gameDir.getName()+".restore-"+UUID.randomUUID());
         File previous=new File(parent,gameDir.getName()+".before-restore-"+UUID.randomUUID());
         if(!staged.mkdir())throw new IOException("Cannot stage restored save");
-        boolean moved=false;
         try{
             writeSynced(new File(staged,"pokeemerald.sav"),flash);
             if(rtc!=null)writeSynced(new File(staged,"pokeemerald.rtc"),rtc.getBytes(StandardCharsets.US_ASCII));
             File settings=new File(gameDir,"settings.ini");
             if(settings.isFile())writeSynced(new File(staged,"settings.ini"),readLimited(settings,65536));
-            if(gameDir.exists()){
-                if(!gameDir.renameTo(previous))throw new IOException("Cannot preserve previous native saves");
-                moved=true;
-            }
-            if(!staged.renameTo(gameDir)){
-                if(moved&&!previous.renameTo(gameDir))
-                    throw new IOException("Restore failed; previous saves retained at "+previous.getName());
-                throw new IOException("Unable to activate restored native game saves");
-            }
-            return moved?previous.getAbsolutePath():null;
+            BriskSaveRestoreJournal.swap(gameDir,staged,previous);
+            return previous.isDirectory()?previous.getAbsolutePath():null;
         }finally{
-            if(staged.exists())deleteDirectory(staged);
+            if(staged.exists()&&!BriskSaveRestoreJournal.pending(gameDir))deleteDirectory(staged);
         }
     }
     public static byte[] readNativeSave(File gameDir) throws IOException {

@@ -22,7 +22,7 @@ const template=await fs.readFile(path.join(root,'android-native','java','BriskNa
 if(!template.includes('__BRISK_SOURCE_COMMIT__'))throw new Error('Native source pin placeholder missing');
 await fs.writeFile(path.join(javaDir,'BriskNativeGamePlugin.java'),
   template.replace('__BRISK_SOURCE_COMMIT__',pin.brisk_commit));
-for(const name of ['BriskAndroidSaveStore','BriskAndroidSaveSlots','BriskAppUpdaterPlugin']){
+for(const name of ['BriskAndroidSaveStore','BriskAndroidSaveSlots','BriskSaveRestoreJournal','BriskAppUpdaterPlugin']){
   await fs.copyFile(path.join(root,'android-native','java',name+'.java'),path.join(javaDir,name+'.java'));
 }
 

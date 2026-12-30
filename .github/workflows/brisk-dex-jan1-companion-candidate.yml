@@ -1,0 +1,56 @@
+name: Brisk Dex January 1 companion candidate
+on:
+  push:
+    branches: [brisk-dex-jan1-save-recovery-rc]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android-companion:
+    if: github.ref == 'refs/heads/brisk-dex-jan1-save-recovery-rc'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install JavaScript dependencies
+        run: npm ci
+      - name: Compile and verify save-recovery fixtures (no gameplay)
+        run: node --test test/android/*.test.cjs
+      - name: Stage companion only
+        run: |
+          set -euo pipefail
+          npm run android:prepare
+          node tools/patch_android.mjs
+          npx cap sync android
+      - name: Build Android companion candidate
+        run: |
+          set -euo pipefail
+          cd android
+          bash gradlew assembleDebug --max-workers=2
+      - name: Verify archive and exclude integrated game material
+        run: |
+          set -euo pipefail
+          cp android/app/build/outputs/apk/debug/app-debug.apk Brisk-Dex-Android-Companion-RC.apk
+          unzip -tq Brisk-Dex-Android-Companion-RC.apk
+          unzip -Z1 Brisk-Dex-Android-Companion-RC.apk > apk-files.txt
+          if grep -E 'libbriskgame[.]so|[.]gba$' apk-files.txt; then exit 1; fi
+          sha256sum Brisk-Dex-Android-Companion-RC.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Brisk-Dex-Android-Companion-RC
+          path: |
+            Brisk-Dex-Android-Companion-RC.apk
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
