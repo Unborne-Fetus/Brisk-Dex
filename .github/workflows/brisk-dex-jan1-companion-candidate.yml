@@ -1,56 +1,139 @@
-name: Brisk Dex January 1 companion candidate
+name: Brisk Dex January 1 integrated compile candidate
 on:
   push:
     branches: [brisk-dex-jan1-save-recovery-rc]
-  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: brisk-dex-jan1-candidate
+  cancel-in-progress: true
 jobs:
-  android-companion:
-    if: github.ref == 'refs/heads/brisk-dex-jan1-save-recovery-rc'
+  native-windows:
+    name: Build matching Brisk Emerald engine for the EXE
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
+      - name: Install native compiler and asset tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential git python3 pkg-config curl clang gcc-multilib libc6-dev-i386 libpng-dev libsdl2-dev gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+      - name: Compile the exact pinned Brisk Emerald source for Windows
+        env:
+          BRISK_NATIVE_PROFILE: brisk
+        run: bash tools/build-native-expansion.sh windows
+      - name: Validate source identity and Windows executable
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          pin = json.loads(Path('tools/brisk-native-source.json').read_text())
+          info = json.loads(Path('native-game/win32/build-info.json').read_text())
+          assert info['profile'] == 'brisk'
+          assert info['brisk_commit'] == pin['brisk_commit'], 'Staged game engine is stale'
+          assert info['save_layout_id'] == 0x42524b31, 'Unknown native save layout'
+          for name in ('pokeemerald-native.exe', 'SDL2.dll'):
+              assert (Path('native-game/win32') / name).is_file(), name
+          print('Matched native engine', info['brisk_commit'])
+          PY
+      - name: Check the actual Windows executable layout
+        run: python3 tools/test_native_pe.py native-game/win32/pokeemerald-native.exe native-src/brisk-emerald-native/platform/build_glue/check_pe_layout.py
+      # Game assets are deliberately not attached to a public Actions run.
+      # Use build-integrated.bat locally for private full-game installers.
+
       - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
+      - name: Test desktop safety guards (no gameplay)
+        run: npm ci && npm run desktop:test
+      - name: Build integrated desktop installer locally on disposable runner
+        run: |
+          sudo apt-get install -y --no-install-recommends wine wine64
+          npm run dist:win
+      - name: Confirm packaged native resources, installer and app architecture
+        run: |
+          set -euo pipefail
+          cmp native-game/win32/pokeemerald-native.exe dist/win-unpacked/resources/native-game/win32/pokeemerald-native.exe
+          cmp native-game/win32/SDL2.dll dist/win-unpacked/resources/native-game/win32/SDL2.dll
+          file dist/win-unpacked/*.exe native-game/win32/pokeemerald-native.exe dist/*.exe
+          x86_64-w64-mingw32-objdump -f native-game/win32/pokeemerald-native.exe | grep 'i386:x86-64'
+          sha256sum dist/*.exe
+      # No installer, game asset, or native runtime artifact is uploaded.
+  compile-real-game:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Install JavaScript dependencies
-        run: npm ci
-      - name: Compile and verify save-recovery fixtures (no gameplay)
+      - name: Verify required build scripts
+        run: |
+          bash -n tools/build_android_game_archive.sh
+          bash -n tools/package_android_full_game.sh
+          java -version
+      - name: Install the original asset compilers and AArch64 assembler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential git python3 pkg-config curl clang gcc-multilib \
+            libc6-dev-i386 libpng-dev libsdl2-dev binutils-aarch64-linux-gnu
+      # GitHub Ubuntu images already contain the Android SDK; the deprecated
+      # setup-android@v3 action tries to install the removed 'tools' package.
+      - name: Locate preinstalled Android SDK manager
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$sdk"
+          sdkmanager=""
+          for candidate in "$sdk"/cmdline-tools/*/bin/sdkmanager "$sdk"/cmdline-tools/latest/bin/sdkmanager; do
+            if [ -x "$candidate" ]; then sdkmanager="$candidate"; break; fi
+          done
+          test -n "$sdkmanager"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "$(dirname "$sdkmanager")" >> "$GITHUB_PATH"
+          "$sdkmanager" --version
+      - name: Install pinned Android NDK and CMake
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager 'ndk;27.2.12479018' 'cmake;3.22.1'
+      - name: Checkout SDL2 2.30.12 for the real Android platform link
+        run: |
+          git clone --depth 1 --branch release-2.30.12 \
+            https://github.com/libsdl-org/SDL.git /tmp/brisk-android-sdl2
+      - name: Compile all pinned Brisk gameplay C/data into ARM64 archive
+        env:
+          BRISK_ANDROID_SDL2_SOURCE: /tmp/brisk-android-sdl2
+          BRISK_ANDROID_JOBS: '2'
+        run: bash tools/build_android_game_archive.sh
+      - name: Link the real game into an Android APK and verify the embedded library
+        env:
+          BRISK_ANDROID_SDL2_SOURCE: /tmp/brisk-android-sdl2
+          BRISK_ANDROID_GAME_ARCHIVE: ${{ github.workspace }}/native-src/brisk-emerald-native-android/build/android-arm64/libbrisk-game-arm64.a
+        run: bash tools/package_android_full_game.sh
+      - name: Show native library dependencies and game build attestation
+        run: |
+          cat android-game-status.json
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep -E 'libbrisk(android|game)\.so'
+      # Deliberately do not upload or publish game binaries until the Android
+      # game, saving, and asset redistribution rights have been validated.
+      - name: Check Android Java save regression fixtures
         run: node --test test/android/*.test.cjs
-      - name: Stage companion only
+      - name: Inspect Android candidate signature and package
         run: |
           set -euo pipefail
-          npm run android:prepare
-          node tools/patch_android.mjs
-          npx cap sync android
-      - name: Build Android companion candidate
-        run: |
-          set -euo pipefail
-          cd android
-          bash gradlew assembleDebug --max-workers=2
-      - name: Verify archive and exclude integrated game material
-        run: |
-          set -euo pipefail
-          cp android/app/build/outputs/apk/debug/app-debug.apk Brisk-Dex-Android-Companion-RC.apk
-          unzip -tq Brisk-Dex-Android-Companion-RC.apk
-          unzip -Z1 Brisk-Dex-Android-Companion-RC.apk > apk-files.txt
-          if grep -E 'libbriskgame[.]so|[.]gba$' apk-files.txt; then exit 1; fi
-          sha256sum Brisk-Dex-Android-Companion-RC.apk > SHA256SUMS
-      - uses: actions/upload-artifact@v6
-        with:
-          name: Brisk-Dex-Android-Companion-RC
-          path: |
-            Brisk-Dex-Android-Companion-RC.apk
-            SHA256SUMS
-          if-no-files-found: error
-          retention-days: 7
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -tq "$apk"
+          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$apksigner"
+          "$apksigner" verify --print-certs "$apk"
+          sha256sum "$apk"
+      # Debug signing is not a production channel certificate. No publication.

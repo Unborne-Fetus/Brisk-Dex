@@ -1,4 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, protocol, net } = require('electron');
+// Both native engines and their save journals share this app's userData.
+// Exit the second process before installing any IPC handlers or touching files.
+if (!app.requestSingleInstanceLock()) { app.quit(); return; }
 const path = require('path');
 const fs = require('fs/promises');
 const fsSync = require('fs');
@@ -15,6 +18,11 @@ function nativeResources(){
 const {assetPath}=require('./desktop-content');
 const {pathToFileURL}=require('node:url');
 let mainWindow;
+app.on('second-instance',()=>{
+  if(!mainWindow||mainWindow.isDestroyed())return;
+  if(mainWindow.isMinimized())mainWindow.restore();
+  mainWindow.show();mainWindow.focus();
+});
 let openedSavePath=null;
 const {translateText}=require('./translation-service');
 ipcMain.handle('translate-text',(_,text,language)=>translateText(text,language));
@@ -325,6 +333,9 @@ ipcMain.handle('native-game-select-slot',async(event,slot)=>{
 ipcMain.handle('native-game-start',async event=>{
   requireMainRenderer(event);
   if(nativeTransferBusy)return {ok:false,error:'Finish the save backup or restore first.'};
+  // Never re-read or sync a live save while its native engine can write it.
+  if(nativeGame?.stopping)return {ok:false,error:'The game is still stopping. Try again in a moment.'};
+  if(nativeGame?.child)return {ok:true,alreadyRunning:true};
   nativeTransferBusy=true;
   try{const status=await embeddedStatus({resources:nativeResources()});if(status.status==='ready'&&status.profile==='brisk')await nativeSaves.listSlots(app.getPath('userData'));return await getNativeGame().start();}catch(error){return {ok:false,error:error.message};}finally{nativeTransferBusy=false;}
 });
