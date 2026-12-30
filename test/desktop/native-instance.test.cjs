@@ -32,7 +32,7 @@ async function boot(lock=true){
   }
   const nativeSaves={async listSlots(){calls.push('sync-save');}};
   const modules={
-    electron:{app,BrowserWindow,ipcMain:{handle:(k,v)=>handlers.set(k,v),on(){}},protocol:{handle(){}}},
+    electron:{app,BrowserWindow,ipcMain:{handle:(k,v)=>handlers.set(k,v),on(){}},protocol:{handle(){}},dialog:{showErrorBox:(title,message)=>calls.push([title,message])}},
     './native-updater':{NativeUpdater:class {async config(){return {automatic:false};}}},
     './native-embedded':{EmbeddedNativeGame,embeddedStatus:async()=>({status:'ready',profile:'brisk'})},
     './native-saves':nativeSaves,
@@ -58,4 +58,35 @@ test('existing window is focused and an active or stopping engine cannot trigger
   h.getGame().stopping=true;
   assert.equal((await start(h.event())).ok,false);
   assert.deepEqual(h.calls.slice(4),['sync-save','start']);
+});
+
+test('quitting waits for confirmed native engine exit before unlocking another instance',async()=>{
+  const h=await boot();
+  await h.handlers.get('native-game-start')(h.event());
+  let finish;
+  const game=h.getGame();
+  game.stop=()=>new Promise(resolve=>{finish=()=>{game.child=null;resolve({ok:true});};});
+  let prevented=0;
+  const quit=h.events.get('before-quit');
+  quit({preventDefault(){prevented++;}});
+  quit({preventDefault(){prevented++;}});
+  assert.equal(prevented,2,'both concurrent quit requests remain blocked');
+  assert.ok(!h.calls.includes('quit'));
+  finish();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.calls.at(-1),'quit');
+  quit({preventDefault(){prevented++;}});
+  assert.equal(prevented,2,'once native engine has exited, normal shutdown proceeds');
+});
+test('failed native stop keeps the app open instead of granting another live writer access',async()=>{
+  const h=await boot();
+  await h.handlers.get('native-game-start')(h.event());
+  const game=h.getGame();
+  game.stop=async()=>({ok:false,error:'Native process did not exit'});
+  let prevented=false;
+  h.events.get('before-quit')({preventDefault(){prevented=true;}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(prevented,true);
+  assert.ok(!h.calls.includes('quit'));
+  assert.match(h.calls.at(-1)[1],/Native process did not exit/);
 });

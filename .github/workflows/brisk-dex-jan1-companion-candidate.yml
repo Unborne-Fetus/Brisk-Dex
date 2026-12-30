@@ -14,6 +14,12 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Test desktop safety guards (no gameplay)
+        run: npm ci && npm run desktop:test
       - name: Install native compiler and asset tools
         run: |
           sudo apt-get update
@@ -42,12 +48,6 @@ jobs:
       # Game assets are deliberately not attached to a public Actions run.
       # Use build-integrated.bat locally for private full-game installers.
 
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "22"
-          cache: npm
-      - name: Test desktop safety guards (no gameplay)
-        run: npm ci && npm run desktop:test
       - name: Build integrated desktop installer locally on disposable runner
         run: |
           sudo apt-get install -y --no-install-recommends wine wine64
@@ -79,6 +79,10 @@ jobs:
           bash -n tools/build_android_game_archive.sh
           bash -n tools/package_android_full_game.sh
           java -version
+      - name: Check Android Java save regression fixtures
+        run: node --test test/android/*.test.cjs
+      - name: Verify real Android adapter stop and relaunch semantics with host-C fixtures
+        run: python3 -m unittest discover -s test/android -p test_android_core_adapter.py -v
       - name: Install the original asset compilers and AArch64 assembler
         run: |
           sudo apt-get update
@@ -125,8 +129,6 @@ jobs:
           unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep -E 'libbrisk(android|game)\.so'
       # Deliberately do not upload or publish game binaries until the Android
       # game, saving, and asset redistribution rights have been validated.
-      - name: Check Android Java save regression fixtures
-        run: node --test test/android/*.test.cjs
       - name: Inspect Android candidate signature and package
         run: |
           set -euo pipefail

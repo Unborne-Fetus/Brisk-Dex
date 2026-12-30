@@ -8,6 +8,7 @@ export function installAndroidNativeGame({Capacitor,registerPlugin}){
   const native=registerPlugin('BriskNativeGame');
   const stateCallbacks=new Set(),frameCallbacks=new Set();
   let active=false,sequence=0,polling=false,expectedStop=false;
+  let stateVersion=0,lastState=null;
   let options={speed:1,paused:false,mute:false};
   let startedAt=0,lastFrameAt=0,frames=0,blackSince=0,blackFrames=0,frameErrors=0,lastDiagnostic=null;
   const FRAME_POLL_MS=16;
@@ -87,6 +88,7 @@ export function installAndroidNativeGame({Capacitor,registerPlugin}){
     }
   }
   void native.addListener('nativeState',event=>{
+    stateVersion++;lastState=event;
     active=event.running===true;
     if(active)void poll();
     else if(!expectedStop&&startedAt&&event.message&&event.message!=='Game stopped.')
@@ -96,22 +98,34 @@ export function installAndroidNativeGame({Capacitor,registerPlugin}){
   const api={
     async getNativeGameStatus(){return native.status();},
     async startNativeGame(){
-      const started=await native.start();
-      if(started.ok){
-        expectedStop=false;active=true;sequence=0;startedAt=Date.now();
+      const before=stateVersion;
+      if(!active){
+        expectedStop=false;sequence=0;startedAt=Date.now();
         lastFrameAt=0;frames=0;blackSince=0;blackFrames=0;frameErrors=0;lastDiagnostic=null;
-        void poll();
-        announce({running:true,message:'Launching native Android Brisk Emerald…'});
-        void native.configure(options).catch(console.warn);
       }
+      const started=await native.start();
+      if(!started.ok)return started;
+      // A very fast worker can terminate before this launch response reaches
+      // JavaScript. Its newer state event must win, not reopen a dead game.
+      if(stateVersion!==before&&!active)
+        return {ok:false,error:lastState?.message||'Android game stopped during startup.'};
+      if(stateVersion===before){
+        active=true;
+        announce({running:true,message:'Launching native Android Brisk Emerald…'});
+      }
+      void poll();
+      void native.configure(options).catch(console.warn);
       return started;
     },
     async stopNativeGame(){
-      expectedStop=true;active=false;
-      const result=await native.stop();
-      sequence=0;
-      announce({running:false,message:'Stopping Android game…'});
-      return result;
+      expectedStop=true;
+      // The acknowledgement only requests stop. Wait for nativeState's
+      // actual exit before enabling save controls or a fresh launch.
+      try{
+        const result=await native.stop();
+        if(!result.ok)expectedStop=false;
+        return result;
+      }catch(error){expectedStop=false;throw error;}
     },
     sendNativeKeys(mask){
       if(Number.isInteger(mask)&&mask>=0&&mask<=1023)

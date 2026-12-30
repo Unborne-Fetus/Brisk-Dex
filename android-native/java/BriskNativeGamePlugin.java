@@ -84,7 +84,7 @@ public class BriskNativeGamePlugin extends Plugin {
             JSObject response=new JSObject();
             response.put("status",reason.isEmpty()?"ready":"not-installed");
             response.put("profile","brisk");
-            response.put("running",reason.isEmpty()&&nativeRunning());
+            response.put("running",reason.isEmpty()&&(starting||nativeRunning()));
             response.put("message",reason.isEmpty()?"Integrated Android Brisk Emerald engine is ready.":reason);
             call.resolve(response);
         }catch(Exception | LinkageError problem){call.reject("Unable to inspect Android game: "+problem.getMessage());}
@@ -98,7 +98,13 @@ public class BriskNativeGamePlugin extends Plugin {
                 call.resolve(result);return;
             }
             if(starting||nativeRunning()){
-                JSObject result=new JSObject();result.put("ok",true);result.put("alreadyRunning",true);
+                JSObject result=new JSObject();
+                if(stopRequested){
+                    result.put("ok",false);
+                    result.put("error","The Android game is still stopping. Try again in a moment.");
+                }else{
+                    result.put("ok",true);result.put("alreadyRunning",true);
+                }
                 call.resolve(result);return;
             }
             // Mark startup before accessing flash so a concurrent stop or
@@ -124,6 +130,9 @@ public class BriskNativeGamePlugin extends Plugin {
             }
             File saveDir=new File(getContext().getFilesDir(),"native-brisk-emerald");
             if(!saveDir.exists()&&!saveDir.mkdirs()){starting=false;BriskCrashReports.saveFailed(getContext(), "save_preflight");call.reject("Cannot create the private game save folder.");return;}
+            JSObject event=new JSObject();event.put("running",true);
+            event.put("message","Launching Android game engine…");
+            notifyListeners("nativeState",event);
             executor.execute(()->{
                 int code=0;
                 String failure=null;
@@ -147,12 +156,15 @@ public class BriskNativeGamePlugin extends Plugin {
                     notifyListeners("nativeState",state);
                 }
             });
-            JSObject event=new JSObject();event.put("running",true);
-            event.put("message","Launching Android game engine…");
-            notifyListeners("nativeState",event);
             JSObject result=new JSObject();result.put("ok",true);
             call.resolve(result);
-        }catch(Exception | LinkageError problem){starting=false;call.reject("Unable to launch Brisk Emerald: "+problem.getMessage());}
+        }catch(Exception | LinkageError problem){
+            starting=false;
+            JSObject event=new JSObject();event.put("running",false);
+            event.put("message","Unable to launch Brisk Emerald: "+problem.getMessage());
+            notifyListeners("nativeState",event);
+            call.reject("Unable to launch Brisk Emerald: "+problem.getMessage());
+        }
     }
     @PluginMethod
     public void stop(PluginCall call){

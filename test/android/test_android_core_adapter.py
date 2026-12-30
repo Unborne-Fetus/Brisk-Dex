@@ -24,6 +24,8 @@ extern unsigned brisk_android_stream_speed(void);
 extern uint16_t brisk_android_keymask(void);
 extern int brisk_android_frame_step(void *);
 static int delivered;
+static int stop_in_game;
+static const brisk_android_core_v1 *api;
 static void on_frame(const uint16_t *frame, void *ctx) {
     assert(frame[1]==1);
     delivered++;
@@ -39,11 +41,14 @@ int brisk_android_game_main(int argc, char **argv) {
     uint16_t pixels[BRISK_ANDROID_PIXELS]={0};
     pixels[1]=1;
     brisk_android_deliver_frame(pixels);
-    assert(brisk_android_frame_step(0)==0);
+    if (stop_in_game) {
+        api->stop();
+        assert(brisk_android_frame_step(0)==1);
+    } else assert(brisk_android_frame_step(0)==0);
     return 0;
 }
 int main(void) {
-    const brisk_android_core_v1 *api=brisk_android_core_v1_entry();
+    api=brisk_android_core_v1_entry();
     assert(api&&api->abi_version==BRISK_ANDROID_CORE_ABI);
     assert(strlen(api->source_commit)==40);
     assert(!strcmp(api->profile,"brisk"));
@@ -59,6 +64,13 @@ int main(void) {
     assert(api->configure(4,0,0)==0);
     assert(api->run("/tmp/brisk",on_frame,&frames)==0);
     assert(frames==2 && delivered==2);
+    /* A stop consumed by a running game must not cancel the next Start. */
+    stop_in_game=1;
+    assert(api->run("/tmp/brisk",on_frame,&frames)==0);
+    assert(frames==3 && delivered==3);
+    stop_in_game=0;
+    assert(api->run("/tmp/brisk",on_frame,&frames)==0);
+    assert(frames==4 && delivered==4);
     return 0;
 }
 '''

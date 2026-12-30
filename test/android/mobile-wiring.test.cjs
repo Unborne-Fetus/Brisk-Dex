@@ -41,3 +41,13 @@ test('Android restores the selected native save slot before launching the game',
   assert.match(java,/if\(profiles\.migration!=null\)/);
   assert.match(java,/Migrate the original compact game saves/);
 });
+
+test('Android announces launch before scheduling the worker and cannot restart during stop',()=>{
+  const java=read('android-native/java/BriskNativeGamePlugin.java');
+  const start=java.slice(java.indexOf('public void start(PluginCall call)'),java.indexOf('public void stop(PluginCall call)'));
+  assert.match(start,/if\(starting\|\|nativeRunning\(\)\)\{[\s\S]*?if\(stopRequested\)\{[\s\S]*?result.put\("ok",false\)/);
+  assert.ok(start.indexOf('event.put("running",true)')<start.indexOf('executor.execute(()->{'));
+  assert.match(start,/finally\{[\s\S]*?starting=false;[\s\S]*?state.put\("running",false\)/);
+  const pin=JSON.parse(read('tools/brisk-native-source.json')).brisk_commit;
+  assert.equal(read('android/app/src/main/java/com/briskemerald/briskdex/BriskNativeGamePlugin.java'),java.replace('__BRISK_SOURCE_COMMIT__',pin));
+});

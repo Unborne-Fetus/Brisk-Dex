@@ -29,7 +29,7 @@ import java.util.concurrent.Executors;
  */
 @CapacitorPlugin(name="BriskNativeGame")
 public class BriskNativeGamePlugin extends Plugin {
-    private static final String EXPECTED_BRISK_COMMIT="f8869b5b25c99edecca58efe59cd65528f06301e";
+    private static final String EXPECTED_BRISK_COMMIT="f1148c0148a94ef2054d21381a9a52ff0cdfc118";
     private static final boolean TRANSPORT_LOADED;
     private static final String TRANSPORT_ERROR;
     static {
@@ -56,8 +56,14 @@ public class BriskNativeGamePlugin extends Plugin {
     private volatile boolean configuredMute=false;
 
     private String verify(){
-        return TRANSPORT_LOADED?nativeProbe(EXPECTED_BRISK_COMMIT):
-            "Android native bridge failed to load: "+TRANSPORT_ERROR;
+        if(!TRANSPORT_LOADED)
+            return "Android native bridge failed to load: "+TRANSPORT_ERROR;
+        try {
+            return nativeProbe(EXPECTED_BRISK_COMMIT);
+        } catch(LinkageError | RuntimeException failure) {
+            // A stale or partially installed JNI library must not crash the UI.
+            return "Android native bridge is incompatible: "+failure;
+        }
     }
     @PluginMethod
     public void crashReporting(PluginCall call) {
@@ -78,10 +84,10 @@ public class BriskNativeGamePlugin extends Plugin {
             JSObject response=new JSObject();
             response.put("status",reason.isEmpty()?"ready":"not-installed");
             response.put("profile","brisk");
-            response.put("running",TRANSPORT_LOADED&&nativeRunning());
+            response.put("running",reason.isEmpty()&&(starting||nativeRunning()));
             response.put("message",reason.isEmpty()?"Integrated Android Brisk Emerald engine is ready.":reason);
             call.resolve(response);
-        }catch(Exception problem){call.reject("Unable to inspect Android game: "+problem.getMessage());}
+        }catch(Exception | LinkageError problem){call.reject("Unable to inspect Android game: "+problem.getMessage());}
     }
     @PluginMethod
     public void start(PluginCall call){
@@ -92,48 +98,91 @@ public class BriskNativeGamePlugin extends Plugin {
                 call.resolve(result);return;
             }
             if(starting||nativeRunning()){
-                JSObject result=new JSObject();result.put("ok",true);result.put("alreadyRunning",true);
+                JSObject result=new JSObject();
+                if(stopRequested){
+                    result.put("ok",false);
+                    result.put("error","The Android game is still stopping. Try again in a moment.");
+                }else{
+                    result.put("ok",true);result.put("alreadyRunning",true);
+                }
                 call.resolve(result);return;
             }
-            File saveDir=new File(getContext().getFilesDir(),"native-brisk-emerald");
-            if(!saveDir.exists()&&!saveDir.mkdirs()){BriskCrashReports.saveFailed(getContext(), "save_preflight");call.reject("Cannot create the private game save folder.");return;}
+            // Mark startup before accessing flash so a concurrent stop or
+            // save transfer cannot race the slot-recovery transaction.
             stopRequested=false;
             starting=true;
+            // Recover interrupted app-managed slot switches *before* the C
+            // engine opens its flash image. Without this, a process death in
+            // the middle of a slot change can launch the wrong profile.
+            BriskAndroidSaveSlots.Snapshot profiles;
+            try { profiles = BriskAndroidSaveSlots.list(getContext().getFilesDir()); }
+            catch (IOException saveFailure) {
+                BriskCrashReports.saveFailed(getContext(), "save_preflight");
+                throw saveFailure;
+            }
+            if(profiles.migration!=null){
+                starting=false;
+                JSObject response=new JSObject();
+                response.put("ok",false);
+                response.put("error","Migrate the original compact game saves in Brisk Dex before starting.");
+                call.resolve(response);
+                return;
+            }
+            File saveDir=new File(getContext().getFilesDir(),"native-brisk-emerald");
+            if(!saveDir.exists()&&!saveDir.mkdirs()){starting=false;BriskCrashReports.saveFailed(getContext(), "save_preflight");call.reject("Cannot create the private game save folder.");return;}
+            JSObject event=new JSObject();event.put("running",true);
+            event.put("message","Launching Android game engine…");
+            notifyListeners("nativeState",event);
             executor.execute(()->{
                 int code=0;
+                String failure=null;
                 try{
                     if(!stopRequested) {
                         BriskCrashReports.gameStarted(getContext());
                         try { code=nativeRun(saveDir.getAbsolutePath()); }
                         finally { BriskCrashReports.gameStopped(getContext()); }
                     }
-                }
-                finally{
+                }catch(RuntimeException | LinkageError problem){
+                    // An unavailable JNI entry point previously escaped the worker
+                    // thread and could terminate the entire Android app.
+                    code=-1;
+                    failure=problem.toString();
+                }finally{
                     starting=false;
                     JSObject state=new JSObject();state.put("running",false);
-                    state.put("message",code==0?"Game stopped.":"Android game engine exited with code "+code+".");
+                    state.put("message",failure!=null
+                        ?"Android game engine failed: "+failure
+                        :code==0?"Game stopped.":"Android game engine exited with code "+code+".");
                     notifyListeners("nativeState",state);
                 }
             });
-            JSObject event=new JSObject();event.put("running",true);
-            event.put("message","Launching Android game engine…");
-            notifyListeners("nativeState",event);
             JSObject result=new JSObject();result.put("ok",true);
             call.resolve(result);
-        }catch(Exception problem){starting=false;call.reject("Unable to launch Brisk Emerald: "+problem.getMessage());}
+        }catch(Exception | LinkageError problem){
+            starting=false;
+            JSObject event=new JSObject();event.put("running",false);
+            event.put("message","Unable to launch Brisk Emerald: "+problem.getMessage());
+            notifyListeners("nativeState",event);
+            call.reject("Unable to launch Brisk Emerald: "+problem.getMessage());
+        }
     }
     @PluginMethod
     public void stop(PluginCall call){
         stopRequested=true;
-        if(TRANSPORT_LOADED)nativeStop();
-        JSObject result=new JSObject();result.put("ok",true);call.resolve(result);
+        try{
+            if(TRANSPORT_LOADED)nativeStop();
+            JSObject result=new JSObject();result.put("ok",true);call.resolve(result);
+        }catch(LinkageError error){call.reject("Android game stop is unavailable: "+error);}
+
     }
     @PluginMethod
     public void keys(PluginCall call){
         Integer mask=call.getInt("mask");
         if(mask==null||mask<0||mask>1023){call.reject("Invalid ten-bit input mask.");return;}
-        if(TRANSPORT_LOADED)nativeKeys(mask);
-        call.resolve();
+        try{
+            if(TRANSPORT_LOADED)nativeKeys(mask);
+            call.resolve();
+        }catch(LinkageError error){call.reject("Android game controls are unavailable: "+error);}
     }
     @PluginMethod
     public void configure(PluginCall call){
@@ -146,16 +195,21 @@ public class BriskNativeGamePlugin extends Plugin {
         configuredSpeed=speed;
         configuredPaused=paused;
         configuredMute=mute;
-        int code=TRANSPORT_LOADED?nativeConfigure(speed,paused||backgrounded,mute||backgrounded):-1;
-        JSObject result=new JSObject();result.put("ok",code==0);
-        if(code!=0)result.put("error","Android native game engine is unavailable.");
-        call.resolve(result);
+        try{
+            int code=TRANSPORT_LOADED?nativeConfigure(speed,paused||backgrounded,mute||backgrounded):-1;
+            JSObject result=new JSObject();result.put("ok",code==0);
+            if(code!=0)result.put("error","Android native game engine is unavailable.");
+            call.resolve(result);
+        }catch(LinkageError error){call.reject("Android native game settings are unavailable: "+error);}
     }
     @PluginMethod
     public void frame(PluginCall call){
         Long since=call.getLong("since",0L);
         if(since==null||since<0){call.reject("Invalid frame cursor.");return;}
-        byte[] packet=TRANSPORT_LOADED?nativeFrame(since):null;
+        byte[] packet;
+        try{
+            packet=TRANSPORT_LOADED?nativeFrame(since):null;
+        }catch(LinkageError error){call.reject("Android game video bridge is unavailable: "+error);return;}
         JSObject result=new JSObject();
         if(packet!=null&&packet.length==76808){
             long sequence=0;
@@ -209,7 +263,7 @@ public class BriskNativeGamePlugin extends Plugin {
             }
             JSObject response=new JSObject();
             response.put("ok",true);
-            response.put("message","Both Brisk Dex save slots and their game clocks were backed up.");
+            response.put("message","All Brisk Dex save slots and their game clocks were backed up.");
             call.resolve(response);
         }catch(Exception error){BriskCrashReports.saveFailed(getContext(), "save_backup");call.reject("Could not write native save backup: "+error.getMessage());}
     }
@@ -285,7 +339,7 @@ public class BriskNativeGamePlugin extends Plugin {
         Integer slot=call.getInt("slot");
         Integer expectedCrc=call.getInt("expectedCrc");
         String encoded=call.getString("flash");
-        if(slot==null||slot<0||slot>1||expectedCrc==null||encoded==null){
+        if(slot==null||slot<0||slot>=BriskAndroidSaveSlots.SLOT_COUNT||expectedCrc==null||encoded==null){
             call.reject("Invalid Android native save transfer request");return;
         }
         try{
@@ -310,7 +364,7 @@ public class BriskNativeGamePlugin extends Plugin {
     public void selectSlot(PluginCall call){
         if(!transferAllowed(call))return;
         Integer slot=call.getInt("slot");
-        if(slot==null||slot<0||slot>1){call.reject("Select native save slot 1 or 2.");return;}
+        if(slot==null||slot<0||slot>=BriskAndroidSaveSlots.SLOT_COUNT){call.reject("Select native save slot 1 through 5.");return;}
         try{
             int selected=BriskAndroidSaveSlots.select(getContext().getFilesDir(),slot);
             JSObject result=new JSObject();
@@ -349,8 +403,10 @@ public class BriskNativeGamePlugin extends Plugin {
     protected void handleOnPause(){
         backgrounded=true;
         if(TRANSPORT_LOADED){
-            nativeKeys(0);
-            if(starting||nativeRunning())nativeConfigure(configuredSpeed,true,true);
+            try {
+                nativeKeys(0);
+                if(starting||nativeRunning())nativeConfigure(configuredSpeed,true,true);
+            } catch(LinkageError ignored) { /* Preserve Activity lifecycle on stale JNI. */ }
         }
         super.handleOnPause();
     }
@@ -359,14 +415,21 @@ public class BriskNativeGamePlugin extends Plugin {
     protected void handleOnResume(){
         super.handleOnResume();
         backgrounded=false;
-        if(TRANSPORT_LOADED&&(starting||nativeRunning()))
-            nativeConfigure(configuredSpeed,configuredPaused,configuredMute);
+        if(TRANSPORT_LOADED){
+            try {
+                if(starting||nativeRunning())
+                    nativeConfigure(configuredSpeed,configuredPaused,configuredMute);
+            } catch(LinkageError ignored) { /* Do not crash on Activity resume. */ }
+        }
     }
 
     @Override
     protected void handleOnDestroy(){
         stopRequested=true;
-        if(TRANSPORT_LOADED){nativeKeys(0);nativeStop();}
+        if(TRANSPORT_LOADED){
+            try{nativeKeys(0);nativeStop();}
+            catch(LinkageError ignored) { /* Teardown must be best effort. */ }
+        }
         executor.shutdown();
         super.handleOnDestroy();
     }

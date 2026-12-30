@@ -151,3 +151,60 @@ test('Android exposes five independently validated app-managed native game slots
     if(previousDocument===undefined)delete global.document;else global.document=previousDocument;
   }
 });
+
+test('instant native startup failure is never overwritten by a late success response',async()=>{
+  const previousWindow=global.window,previousDocument=global.document;
+  let listener; const states=[],calls=[];
+  const plugin={
+    async addListener(name,cb){listener=cb;return {remove(){}};},
+    async start(){
+      listener({running:true,message:'Launching'});
+      listener({running:false,message:'Native game engine exited with code -1.'});
+      return {ok:true};
+    },
+    async frame(){calls.push('frame');return {};},
+    async configure(){calls.push('configure');return {ok:true};}
+  };
+  global.window={};global.document={documentElement:{classList:{add(){}}}};
+  try {
+    const {installAndroidNativeGame}=await import(moduleUrl);
+    const api=installAndroidNativeGame({Capacitor:{isNativePlatform:()=>true,getPlatform:()=> 'android'},registerPlugin:()=>plugin});
+    api.onNativeState(state=>states.push(state));
+    const result=await api.startNativeGame();
+    assert.equal(result.ok,false);
+    assert.match(result.error,/exited/);
+    assert.equal(states.at(-1).running,false);
+    assert.ok(!calls.includes('configure'),'must not configure a stopped engine');
+  } finally {
+    listener?.({running:false,message:'Game stopped.'});
+    if(previousWindow===undefined)delete global.window;else global.window=previousWindow;
+    if(previousDocument===undefined)delete global.document;else global.document=previousDocument;
+  }
+});
+
+test('Android stop acknowledgement does not claim the native save engine has exited',async()=>{
+  const previousWindow=global.window,previousDocument=global.document;
+  let listener; const states=[];
+  const plugin={
+    async addListener(name,cb){listener=cb;return {remove(){}};},
+    async start(){listener({running:true});return {ok:true};},
+    async stop(){return {ok:true};},
+    async frame(){return {};},
+    async configure(){return {ok:true};}
+  };
+  global.window={};global.document={documentElement:{classList:{add(){}}}};
+  try {
+    const {installAndroidNativeGame}=await import(moduleUrl);
+    const api=installAndroidNativeGame({Capacitor:{isNativePlatform:()=>true,getPlatform:()=> 'android'},registerPlugin:()=>plugin});
+    api.onNativeState(state=>states.push(state));
+    assert.equal((await api.startNativeGame()).ok,true);
+    await api.stopNativeGame();
+    assert.equal(states.at(-1).running,true,'save controls remain guarded until actual exit');
+    listener({running:false,message:'Game stopped.'});
+    assert.equal(states.at(-1).running,false);
+  } finally {
+    listener?.({running:false,message:'Game stopped.'});
+    if(previousWindow===undefined)delete global.window;else global.window=previousWindow;
+    if(previousDocument===undefined)delete global.document;else global.document=previousDocument;
+  }
+});

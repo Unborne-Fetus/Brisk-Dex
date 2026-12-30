@@ -19,7 +19,7 @@ const {assetPath}=require('./desktop-content');
 const {pathToFileURL}=require('node:url');
 let mainWindow;
 app.on('second-instance',()=>{
-  if(!mainWindow||mainWindow.isDestroyed())return;
+  if(!mainWindow||mainWindow.isDestroyed()){if(app.isReady())createWindow();return;}
   if(mainWindow.isMinimized())mainWindow.restore();
   mainWindow.show();mainWindow.focus();
 });
@@ -278,7 +278,7 @@ ipcMain.handle('start-battle-relay',async()=>{
     return Object.assign({ok:true},battleRelayAddresses(address.port));
   }catch(err){return {ok:false,error:err.message};}
 });
-app.on('before-quit',()=>{if(localBattleRelay)localBattleRelay.server.close();});
+app.on('will-quit',()=>{if(localBattleRelay)localBattleRelay.server.close();});
 
 
 
@@ -346,7 +346,31 @@ ipcMain.handle('native-game-stop',event=>{
 ipcMain.on('native-game-input',(event,mask)=>{
   try{requireMainRenderer(event);if(nativeGame)nativeGame.input(mask);}catch(error){console.warn('native input ignored:',error.message);}
 });
-app.on('before-quit',()=>{if(nativeGame)nativeGame.stop();});
+let nativeQuitPending=false;
+app.on('before-quit',event=>{
+  if(nativeQuitPending){event.preventDefault();return;}
+  if(nativeTransferBusy){
+    event.preventDefault();
+    dialog.showErrorBox('Brisk save operation in progress','Finish the current save operation before closing Brisk Dex.');
+    return;
+  }
+  if(!nativeGame?.child&&!nativeGame?.starting&&!nativeGame?.stopping)return;
+  // Keep the lifetime single-instance lock until the native child really
+  // exits. Merely sending a stop signal and quitting can leave a live writer.
+  event.preventDefault();
+  nativeQuitPending=true;
+  void (async()=>{
+    try{
+      const result=await nativeGame.stop();
+      if(!result.ok)throw new Error(result.error||'Native game did not stop.');
+      nativeQuitPending=false;
+      app.quit();
+    }catch(error){
+      nativeQuitPending=false;
+      dialog.showErrorBox('Unable to close Brisk Dex',error.message);
+    }
+  })();
+});
 
 for(const action of ['backup','restore'])ipcMain.handle('native-game-'+action,async event=>{
   requireMainRenderer(event);

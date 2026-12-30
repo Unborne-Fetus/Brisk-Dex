@@ -73,6 +73,8 @@ static int core_run(const char *root, brisk_frame_sink deliver, void *context)
     const int result = brisk_android_game_main(4, argv);
     sink = NULL;
     sink_context = NULL;
+    /* A stop consumed by this run must not cancel the next launch. */
+    atomic_store_explicit(&quit, false, memory_order_release);
     atomic_store_explicit(&active, false, memory_order_release);
     return result;
 }
