@@ -1,0 +1,74 @@
+name: Brisk Dex Windows package diagnostic
+on:
+  push:
+    branches: [brisk-dex-jan1-windows-verify-rc]
+permissions:
+  contents: read
+concurrency:
+  group: brisk-dex-windows-verify
+  cancel-in-progress: true
+jobs:
+  windows-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install desktop dependencies and run safety guards
+        run: |
+          set -euo pipefail
+          npm ci > /tmp/brisk-npm.log 2>&1 || { tail -n 80 /tmp/brisk-npm.log; exit 1; }
+          npm run desktop:test > /tmp/brisk-desktop.log 2>&1 || { tail -n 80 /tmp/brisk-desktop.log; exit 1; }
+          tail -n 12 /tmp/brisk-desktop.log
+      - name: Install native compiler and asset tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update > /tmp/brisk-apt.log 2>&1 || { tail -n 70 /tmp/brisk-apt.log; exit 1; }
+          sudo apt-get install -y --no-install-recommends build-essential git python3 pkg-config curl clang gcc-multilib libc6-dev-i386 libpng-dev libsdl2-dev gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 > /tmp/brisk-deps.log 2>&1 || { tail -n 70 /tmp/brisk-deps.log; exit 1; }
+      - name: Compile identical pinned native engine without gameplay
+        env:
+          BRISK_NATIVE_PROFILE: brisk
+        run: |
+          set -euo pipefail
+          bash tools/build-native-expansion.sh windows > /tmp/brisk-native.log 2>&1 || { tail -n 100 /tmp/brisk-native.log; exit 1; }
+          tail -n 20 /tmp/brisk-native.log
+      - name: Verify actual native source and PE architecture
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          pin=json.loads(Path('tools/brisk-native-source.json').read_text())
+          info=json.loads(Path('native-game/win32/build-info.json').read_text())
+          assert info['profile']=='brisk' and info['brisk_commit']==pin['brisk_commit']
+          assert info['save_layout_id']==0x42524b31
+          print('Exact Brisk pin:',info['brisk_commit'])
+          PY
+          python3 tools/test_native_pe.py native-game/win32/pokeemerald-native.exe native-src/brisk-emerald-native/platform/build_glue/check_pe_layout.py > /tmp/brisk-pe.log 2>&1 || { tail -n 80 /tmp/brisk-pe.log; exit 1; }
+          tail -n 8 /tmp/brisk-pe.log
+          x86_64-w64-mingw32-objdump -f native-game/win32/pokeemerald-native.exe | grep 'i386:x86-64'
+      - name: Install and identify Wine separately
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends wine wine64 > /tmp/brisk-wine.log 2>&1 || { tail -n 100 /tmp/brisk-wine.log; exit 1; }
+          command -v wine
+          wine --version
+      - name: Build NSIS installer and retain bounded diagnostic output
+        run: |
+          set -euo pipefail
+          npm run dist:win > /tmp/brisk-nsis.log 2>&1 || { tail -n 100 /tmp/brisk-nsis.log | cut -c1-1500; exit 1; }
+          tail -n 30 /tmp/brisk-nsis.log
+      - name: Confirm integrated resources and executable architecture
+        run: |
+          set -euo pipefail
+          cmp native-game/win32/pokeemerald-native.exe dist/win-unpacked/resources/native-game/win32/pokeemerald-native.exe
+          cmp native-game/win32/SDL2.dll dist/win-unpacked/resources/native-game/win32/SDL2.dll
+          file dist/win-unpacked/*.exe native-game/win32/pokeemerald-native.exe dist/*.exe
+          x86_64-w64-mingw32-objdump -f "dist/win-unpacked/Pokemon Brisk Emerald.exe" | grep 'i386:x86-64'
+          sha256sum dist/*.exe
+      # No game binary, installer, or proprietary asset is uploaded.
