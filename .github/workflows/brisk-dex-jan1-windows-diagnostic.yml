@@ -55,13 +55,19 @@ jobs:
       - name: Install and identify Wine separately
         run: |
           set -euo pipefail
-          sudo apt-get install -y --no-install-recommends wine wine64 > /tmp/brisk-wine.log 2>&1 || { tail -n 100 /tmp/brisk-wine.log; exit 1; }
-          command -v wine
+          # NSIS creates a 32-bit bootstrap wrapper even when its payload is x64.
+          sudo dpkg --add-architecture i386
+          sudo apt-get update > /tmp/brisk-wine-apt.log 2>&1 || { tail -n 80 /tmp/brisk-wine-apt.log; exit 1; }
+          sudo apt-get install -y --no-install-recommends wine wine64 wine32:i386 xvfb xauth > /tmp/brisk-wine.log 2>&1 || { tail -n 100 /tmp/brisk-wine.log; exit 1; }
+          dpkg-query -W wine32:i386 wine64
+          command -v wine xvfb-run
           wine --version
       - name: Build NSIS installer and retain bounded diagnostic output
         run: |
           set -euo pipefail
-          npm run dist:win > /tmp/brisk-nsis.log 2>&1 || { tail -n 100 /tmp/brisk-nsis.log | cut -c1-1500; exit 1; }
+          export WINEPREFIX="$RUNNER_TEMP/brisk-builder-wine"
+          export WINEARCH=win64
+          xvfb-run -a npm run dist:win > /tmp/brisk-nsis.log 2>&1 || { tail -n 100 /tmp/brisk-nsis.log | cut -c1-1500; exit 1; }
           tail -n 30 /tmp/brisk-nsis.log
       - name: Confirm integrated resources and executable architecture
         run: |
